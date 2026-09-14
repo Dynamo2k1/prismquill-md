@@ -5,6 +5,7 @@
   "description": "A local-first Markdown library, reader, and editor.",
   "author": "Rana Uzair Ahmad",
   "license": "MIT",
+  "desktopName": "prismquill-md",
   "engines": {
     "node": ">=22.12.0"
   },
@@ -21,14 +22,15 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm test && npm run build && node --check electron/main.cjs && node --check electron/preload.cjs",
-    "package": "npm run build && electron-builder"
+    "package": "npm run build && electron-builder",
+    "package:appimage": "npm run build && electron-builder --linux AppImage"
   },
   "build": {
     "appId": "io.prismquill.md",
     "productName": "PrismQuill MD",
     "asar": true,
     "directories": {
-      "output": "release"
+      "output": "bin"
     },
     "files": [
       "dist/**/*",
@@ -43,7 +45,9 @@
       ],
       "category": "Utility",
       "icon": "build-resources/icon.png",
-      "executableName": "prismquill-md"
+      "executableName": "prismquill-md",
+      "syncDesktopName": true,
+      "artifactName": "PrismQuill-MD-${version}-${arch}.${ext}"
     },
     "fileAssociations": [
       {

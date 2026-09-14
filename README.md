@@ -66,13 +66,27 @@ npm run dev
 
 ## Build installable packages
 
-On Linux, create an AppImage and Debian package with:
+Create a portable Linux AppImage directly in `bin/`:
+
+```bash
+npm run package:appimage
+./bin/*.AppImage
+```
+
+If the system does not provide FUSE 2, use the AppImage's extraction mode or the unpacked executable produced beside it:
+
+```bash
+./bin/PrismQuill-MD-*.AppImage --appimage-extract-and-run
+./bin/linux-unpacked/prismquill-md
+```
+
+To create both an AppImage and Debian package, run:
 
 ```bash
 npm run package
 ```
 
-Artifacts are written to `release/`. Electron Builder may require system packaging tools for the selected targets.
+Generated packages are written to `bin/`. They are intentionally ignored by Git because release binaries should be attached to a GitHub Release instead of stored in the source history. The small `bin/prismquill-md` source-checkout launcher remains tracked. Electron Builder may require system packaging tools for the selected targets.
 
 ## Security model
 
