@@ -27,7 +27,7 @@ It combines a GitHub-style preview with an uncluttered source editor, live split
 PrismQuill requires Node.js 22.12 or newer.
 
 ```bash
-git clone <your-repository-url> prismquill-md
+git clone https://github.com/Dynamo2k1/prismquill-md.git
 cd prismquill-md
 npm ci
 npm run build
