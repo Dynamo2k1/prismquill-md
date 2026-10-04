@@ -4,13 +4,33 @@ set -euo pipefail
 APP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$APP_DIR"
 
-if [[ ! -x node_modules/.bin/electron ]]; then
-  echo "PrismQuill dependencies are missing. Run: npm ci" >&2
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/prismquill-md"
+LOG_FILE="$STATE_DIR/launcher.log"
+
+fail() {
+  echo "$1" >&2
+  if [[ ! -t 2 ]] && command -v notify-send >/dev/null 2>&1; then
+    notify-send --app-name="PrismQuill MD" "PrismQuill MD could not start" "$1" || true
+  fi
   exit 1
+}
+
+if [[ ! -x node_modules/.bin/electron ]]; then
+  fail "PrismQuill dependencies are missing. Run: npm ci"
 fi
 
-if [[ ! -f dist/index.html ]]; then
-  npm run build
+needs_build() {
+  [[ ! -f dist/index.html ]] && return 0
+  [[ -n "$(find src index.html vite.config.ts package.json -newer dist/index.html -print -quit 2>/dev/null)" ]]
+}
+
+if needs_build; then
+  if [[ -t 1 ]]; then
+    npm run build || fail "The interface build failed."
+  else
+    mkdir -p "$STATE_DIR"
+    npm run build >"$LOG_FILE" 2>&1 || fail "The interface build failed. See $LOG_FILE"
+  fi
 fi
 
 exec node_modules/.bin/electron . "$@"
