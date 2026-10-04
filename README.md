@@ -2,33 +2,66 @@
 
 ![PrismQuill MD](docs/prismquill-workspace.png)
 
-**PrismQuill MD** is a local-first desktop Markdown library, reader, and editor. Open one document for focused reading, or open a whole folder and move through every `.md` and `.markdown` file from a searchable tree.
+**PrismQuill MD** is a local-first desktop Markdown library, reader, and editor. Keep any number of files and folders open side by side in the explorer, move between documents with tabs and a fuzzy Quick Open, and read them in a polished GitHub-style preview.
 
-It combines a GitHub-style preview with an uncluttered source editor, live split view, syntax highlighting, dark and light themes, relative image support, and safe local file access.
+It combines that preview with a CodeMirror source editor, live split view, a document outline, syntax highlighting, dark and light themes, relative image support, and safe local file access.
 
 ## Features
 
-- Open a single Markdown file or an entire directory
-- Browse nested folders from a collapsible sidebar
-- Filter large Markdown libraries by file name or path
+- Keep multiple Markdown files and folders open together; they stay in the explorer until you close them
+- Restore the open files, folders, and tabs on the next launch
+- Switch documents with tabs; each tab keeps its own unsaved edits and undo history
+- Browse in a single-click *preview tab* that is replaced as you move on; double-click or edit to keep it
+- Jump to any file with fuzzy **Quick Open** (`Ctrl + P`)
+- Navigate long documents from the **Outline** panel, which follows your scroll position
+- Edit in CodeMirror with Markdown highlighting, search and replace, and per-line cursor status
 - Switch between **Preview**, **Split**, and **Edit** modes
 - Render tables, task lists, headings, blockquotes, images, and fenced code
 - Highlight common programming languages and copy individual code blocks
-- Follow relative links between documents inside the current workspace
+- Follow relative links between documents inside the open folders
 - Load relative local images through a restricted app protocol
 - Detect external file changes before saving
-- Remember recent files and folders
-- Show word, character, and line counts
+- Start file dialogs in the folder you used last, and remember recent files and folders
 - Toggle polished dark and light themes
-- Open a path directly from the command line
+- Launch from the desktop menu, or open a path directly from the command line
 
-## Quick start
+## Download
 
-PrismQuill requires Node.js 22.12 or newer.
+Ready-made installers are on the [Releases page](https://github.com/Dynamo2k1/prismquill-md/releases/latest):
+
+| Platform | File | How to install |
+| --- | --- | --- |
+| Windows 10/11 | `PrismQuill-MD-Setup-<version>-x64.exe` | Run it and follow the installer. If SmartScreen appears, choose **More info → Run anyway** (the app is not code-signed). |
+| Ubuntu / Debian | `PrismQuill-MD-<version>-amd64.deb` | `sudo apt install ./PrismQuill-MD-*.deb` |
+| Other Linux | `PrismQuill-MD-<version>-x86_64.AppImage` | `chmod +x PrismQuill-MD-*.AppImage`, then run it |
+
+Every installer adds PrismQuill MD with its icon to the Start menu or applications menu and registers it for `.md` files.
+
+## Install from source (Linux)
+
+PrismQuill requires Node.js 22.12 or newer and Git.
 
 ```bash
 git clone https://github.com/Dynamo2k1/prismquill-md.git
 cd prismquill-md
+./install.sh
+```
+
+The installer downloads dependencies, builds the app, and adds **PrismQuill MD** with its icon to your applications menu and to the file manager's **Open With** list for Markdown files. On Ubuntu 24.04 and newer it also offers to install a small AppArmor profile (with `sudo`) that Electron's security sandbox needs there.
+
+To make PrismQuill the default application for Markdown files:
+
+```bash
+xdg-mime default prismquill-md.desktop text/markdown
+```
+
+The launcher points at the folder you cloned into, so re-run `./install.sh` if you move it. To update, run `git pull` and launch again (the interface rebuilds automatically); run `./install.sh` again if dependencies changed. Remove the launcher with `./install.sh --uninstall`. Launcher build output is logged to `~/.local/state/prismquill-md/launcher.log`.
+
+## Run from source
+
+On any platform:
+
+```bash
 npm ci
 npm run build
 npm start
@@ -59,19 +92,26 @@ npm run dev
 | --- | --- |
 | Open Markdown file | `Ctrl/Cmd + O` |
 | Open folder | `Ctrl/Cmd + Shift + O` |
-| Save | `Ctrl/Cmd + S` |
+| Quick Open | `Ctrl/Cmd + P` |
+| Save / Save all | `Ctrl/Cmd + S` / `Ctrl/Cmd + Alt + S` |
+| Close tab / Reopen closed tab | `Ctrl/Cmd + W` / `Ctrl/Cmd + Shift + T` |
+| Next / previous tab | `Ctrl + Tab` / `Ctrl + Shift + Tab` |
 | Toggle sidebar | `Ctrl/Cmd + B` |
+| Toggle outline | `Ctrl/Cmd + Shift + L` |
 | Toggle edit/preview | `Ctrl/Cmd + E` |
-| Insert two spaces in the editor | `Tab` |
+| Find / replace in the editor | `Ctrl/Cmd + F` / `Ctrl/Cmd + H` |
+| Refresh library | `F5` |
 
 ## Build installable packages
 
-Create a portable Linux AppImage directly in `bin/`:
+Generated packages are written to `bin/`, which Git ignores; publish them through a GitHub Release instead of committing them.
 
-```bash
-npm run package:appimage
-./bin/*.AppImage
-```
+| Command | Output |
+| --- | --- |
+| `npm run package:linux` | AppImage and `.deb` |
+| `npm run package:appimage` | AppImage only |
+| `npm run package:win` | Windows NSIS installer (`.exe`); on Linux this needs [Wine](https://www.winehq.org/) |
+| `npm run package` | Installers for the current platform |
 
 If the system does not provide FUSE 2, use the AppImage's extraction mode or the unpacked executable produced beside it:
 
@@ -80,13 +120,26 @@ If the system does not provide FUSE 2, use the AppImage's extraction mode or the
 ./bin/linux-unpacked/prismquill-md
 ```
 
-To create both an AppImage and Debian package, run:
+## Publish a release
+
+The [Release workflow](.github/workflows/release.yml) builds the Windows installer on Windows and the Linux packages on Linux, then attaches all of them to a GitHub Release. Update `version` in `package.json` if needed, then push a matching tag:
 
 ```bash
-npm run package
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
-Generated packages are written to `bin/`. They are intentionally ignored by Git because release binaries should be attached to a GitHub Release instead of stored in the source history. The small `bin/prismquill-md` source-checkout launcher remains tracked. Electron Builder may require system packaging tools for the selected targets.
+Follow the build under the repository's **Actions** tab; the release appears under **Releases** when it finishes. Running the workflow manually from the Actions tab builds the installers as downloadable artifacts without publishing a release.
+
+## Website
+
+The download page in [`site/`](site/) is a static page that links to the latest GitHub Release. To deploy it on [Vercel](https://vercel.com):
+
+1. Sign in with GitHub, choose **Add New → Project**, and import this repository.
+2. Set **Root Directory** to `site`, **Framework Preset** to **Other**, and leave the build command and output directory empty.
+3. Select **Deploy**. Later pushes to `main` redeploy automatically.
+
+Or from the command line: `npx vercel site` for a preview, then `npx vercel site --prod`.
 
 ## Security model
 
@@ -96,7 +149,7 @@ Markdown can come from untrusted sources, so PrismQuill treats it as data:
 - The renderer has no Node.js access.
 - Electron context isolation, Chromium sandboxing, and web security stay enabled.
 - The preload bridge exposes a small, typed set of operations.
-- Document reads, writes, relative links, and local images are confined to the open workspace after canonical-path checks.
+- Document reads, writes, relative links, and local images are confined to the files and folders you opened, after canonical-path checks.
 - Only `http`, `https`, and `mailto` links may open outside the application.
 - Saves compare modification times and ask before overwriting an externally changed file.
 
@@ -107,10 +160,14 @@ See [SECURITY.md](SECURITY.md) for reporting guidance and the practical trust bo
 ```text
 electron/          Main process and isolated preload bridge
 src/components/    React interface components
-src/lib/           Markdown rendering and tree utilities
+src/hooks/         Library and tab state
+src/lib/           Markdown rendering, tree, fuzzy search, and outline utilities
 src/styles.css     Application and Markdown presentation
 build-resources/   Application icon source and generated PNG
 bin/               Portable launcher for this checkout
+scripts/           Desktop launcher installer
+site/              Static download website (deployed on Vercel)
+install.sh         One-step install from source on Linux
 ```
 
 ## Validation
