@@ -1,20 +1,20 @@
-import { Columns2, FileEdit, FilePlus2, FolderOpen, Menu, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Save, Sun, View } from 'lucide-react'
+import { ChevronRight, Columns2, FileEdit, ListTree, Moon, PanelLeftClose, PanelLeftOpen, Save, Search, Sun, View } from 'lucide-react'
 import { PrismLogo } from './PrismLogo'
 import type { ViewMode } from '../types'
 
 type ToolbarProps = {
-  workspaceName?: string
-  activeName?: string
+  breadcrumb: string[]
+  hasDocument: boolean
   dirty: boolean
   saving: boolean
   sidebarOpen: boolean
+  outlineOpen: boolean
   dark: boolean
   mode: ViewMode
-  onOpenFile: () => void
-  onOpenFolder: () => void
-  onRefresh: () => void
+  onQuickOpen: () => void
   onSave: () => void
   onToggleSidebar: () => void
+  onToggleOutline: () => void
   onToggleTheme: () => void
   onMode: (mode: ViewMode) => void
 }
@@ -29,36 +29,46 @@ export function Toolbar(props: ToolbarProps) {
   return (
     <header className="toolbar">
       <div className="toolbar-leading">
-        <button className="icon-button sidebar-toggle" onClick={props.onToggleSidebar} title={props.sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}>
-          {props.sidebarOpen ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
+        <button className="icon-button" onClick={props.onToggleSidebar} title={`${props.sidebarOpen ? 'Hide' : 'Show'} sidebar (Ctrl+B)`} aria-label="Toggle sidebar">
+          {props.sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
         </button>
         <PrismLogo />
-        <div className="workspace-title">
-          <strong>{props.activeName ?? 'Library'}</strong>
-          <span>{props.workspaceName ?? 'Open a Markdown file or folder'}</span>
-        </div>
+        {props.breadcrumb.length > 0 && (
+          <nav className="breadcrumb" aria-label="Document path">
+            {props.breadcrumb.map((part, index) => (
+              <span key={`${part}-${index}`} className={index === props.breadcrumb.length - 1 ? 'current' : ''}>
+                {index > 0 && <ChevronRight size={12} className="breadcrumb-separator" />}
+                {part}
+              </span>
+            ))}
+          </nav>
+        )}
       </div>
 
+      <button className="search-pill" onClick={props.onQuickOpen} aria-label="Quick Open">
+        <Search size={14} />
+        <span>Search files…</span>
+        <kbd>Ctrl</kbd><kbd>P</kbd>
+      </button>
+
       <div className="toolbar-actions">
-        <button className="icon-button" onClick={props.onOpenFile} title="Open Markdown (Ctrl+O)"><FilePlus2 size={18} /></button>
-        <button className="icon-button" onClick={props.onOpenFolder} title="Open folder (Ctrl+Shift+O)"><FolderOpen size={18} /></button>
-        <button className="icon-button" onClick={props.onRefresh} title="Refresh library"><RefreshCw size={17} /></button>
-        <span className="toolbar-divider" />
-        <div className="mode-switch" aria-label="Document mode">
+        <div className="mode-switch" role="radiogroup" aria-label="Document mode">
           {modes.map(({ value, label, icon: Icon }) => (
-            <button key={value} className={props.mode === value ? 'active' : ''} onClick={() => props.onMode(value)} title={label} aria-label={label}>
-              <Icon size={16} /><span>{label}</span>
+            <button key={value} role="radio" aria-checked={props.mode === value} className={props.mode === value ? 'active' : ''} onClick={() => props.onMode(value)} title={label} aria-label={label}>
+              <Icon size={14} /><span>{label}</span>
             </button>
           ))}
         </div>
-        <button className="icon-button" onClick={props.onToggleTheme} title="Toggle theme">
-          {props.dark ? <Sun size={18} /> : <Moon size={18} />}
+        <button className={`icon-button ${props.outlineOpen ? 'toggled' : ''}`} onClick={props.onToggleOutline} title="Toggle outline (Ctrl+Shift+L)" aria-label="Toggle outline" aria-pressed={props.outlineOpen}>
+          <ListTree size={17} />
         </button>
-        <button className="save-button" onClick={props.onSave} disabled={!props.dirty || props.saving}>
-          <Save size={16} /> {props.saving ? 'Saving…' : props.dirty ? 'Save' : 'Saved'}
+        <button className="icon-button" onClick={props.onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
+          {props.dark ? <Sun size={17} /> : <Moon size={17} />}
+        </button>
+        <button className={`save-button ${props.dirty ? 'primary' : ''}`} onClick={props.onSave} disabled={!props.hasDocument || !props.dirty || props.saving}>
+          <Save size={14} /> {props.saving ? 'Saving…' : props.dirty ? 'Save' : 'Saved'}
         </button>
       </div>
-      <button className="mobile-menu icon-button" aria-label="Menu"><Menu size={18} /></button>
     </header>
   )
 }

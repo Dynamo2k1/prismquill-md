@@ -5,6 +5,11 @@
   "description": "A local-first Markdown library, reader, and editor.",
   "author": "Rana Uzair Ahmad",
   "license": "MIT",
+  "homepage": "https://github.com/Dynamo2k1/prismquill-md",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dynamo2k1/prismquill-md.git"
+  },
   "desktopName": "prismquill-md",
   "engines": {
     "node": ">=22.12.0"
@@ -19,11 +24,15 @@
     "build": "tsc -b && vite build",
     "start": "electron .",
     "open": "electron .",
+    "install:desktop": "bash scripts/install-desktop.sh",
+    "uninstall:desktop": "bash scripts/install-desktop.sh --uninstall",
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm test && npm run build && node --check electron/main.cjs && node --check electron/preload.cjs",
     "package": "npm run build && electron-builder",
-    "package:appimage": "npm run build && electron-builder --linux AppImage"
+    "package:appimage": "npm run build && electron-builder --linux AppImage",
+    "package:linux": "npm run build && electron-builder --linux",
+    "package:win": "npm run build && electron-builder --win"
   },
   "build": {
     "appId": "io.prismquill.md",
@@ -47,7 +56,28 @@
       "icon": "build-resources/icon.png",
       "executableName": "prismquill-md",
       "syncDesktopName": true,
-      "artifactName": "PrismQuill-MD-${version}-${arch}.${ext}"
+      "artifactName": "PrismQuill-MD-${version}-${arch}.${ext}",
+      "maintainer": "Rana Uzair Ahmad <dynamo89247@gmail.com>",
+      "mimeTypes": ["text/markdown", "text/x-markdown"]
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build-resources/icon.png",
+      "artifactName": "PrismQuill-MD-Setup-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PrismQuill MD",
+      "uninstallDisplayName": "PrismQuill MD"
     },
     "fileAssociations": [
       {
@@ -58,6 +88,16 @@
     ]
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/lang-markdown": "6.5.2",
+    "@codemirror/language": "6.12.4",
+    "@codemirror/language-data": "6.5.2",
+    "@codemirror/search": "6.7.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.13",
+    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@lezer/highlight": "1.2.5",
     "dompurify": "3.4.15",
     "highlight.js": "11.12.0",
     "lucide-react": "1.45.0",

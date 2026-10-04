@@ -1,294 +1,358 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, FileQuestion } from 'lucide-react'
-import { DocumentPane } from './components/DocumentPane'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FileQuestion, Search } from 'lucide-react'
+import { DocumentPane, type PreviewHandle } from './components/DocumentPane'
+import type { EditorHandle } from './components/Editor'
 import { EmptyState } from './components/EmptyState'
+import { OutlinePanel } from './components/OutlinePanel'
+import { QuickOpen } from './components/QuickOpen'
 import { Sidebar } from './components/Sidebar'
 import { StatusBar } from './components/StatusBar'
+import { TabBar } from './components/TabBar'
 import { Toast, type ToastMessage } from './components/Toast'
 import { Toolbar } from './components/Toolbar'
-import { flattenFiles, preferredDocument } from './lib/tree'
-import type { MarkdownDocument, RecentItem, TreeNode, ViewMode, Workspace } from './types'
+import { isDirty, useTabs } from './hooks/useTabs'
+import { useLibrary } from './hooks/useLibrary'
+import { extractHeadings, headingIndexAtLine } from './lib/outline'
+import { findNode, findRootFor, isWithinRoot, libraryFiles, preferredDocument } from './lib/tree'
+import type { CursorPosition, Heading, LibraryRoot, MenuAction, OpenResult, TreeNode, ViewMode } from './types'
+
+function stored(key: string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+
+function store(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch { /* Preferences are optional. */ }
+}
 
 function storedBoolean(key: string, fallback: boolean) {
-  const value = localStorage.getItem(key)
+  const value = stored(key)
   return value === null ? fallback : value === 'true'
 }
 
 function storedMode(): ViewMode {
-  const value = localStorage.getItem('prismquill.mode')
+  const value = stored('prismquill.mode')
   return value === 'edit' || value === 'split' || value === 'preview' ? value : 'preview'
 }
 
-export default function App() {
-  const [workspace, setWorkspace] = useState<Workspace | null>(null)
-  const [activeDocument, setActiveDocument] = useState<MarkdownDocument | null>(null)
-  const [content, setContent] = useState('')
-  const [savedContent, setSavedContent] = useState('')
-  const [recent, setRecent] = useState<RecentItem[]>([])
-  const [mode, setModeState] = useState<ViewMode>(storedMode)
-  const [sidebarOpen, setSidebarOpen] = useState(() => storedBoolean('prismquill.sidebar', true))
-  const [dark, setDark] = useState(() => storedBoolean('prismquill.dark', true))
-  const [saving, setSaving] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [toast, setToast] = useState<ToastMessage | null>(null)
-  const dirty = Boolean(activeDocument) && content !== savedContent
+function storedWidth() {
+  const value = Number(stored('prismquill.sidebarWidth'))
+  return Number.isFinite(value) && value >= 200 && value <= 480 ? value : 280
+}
 
+function sameHeadings(a: Heading[], b: Heading[]) {
+  return a.length === b.length && a.every((heading, index) => heading.id === b[index].id && heading.text === b[index].text && heading.level === b[index].level)
+}
+
+export default function App() {
+  const [toast, setToast] = useState<ToastMessage | null>(null)
   const notify = useCallback((kind: ToastMessage['kind'], text: string) => {
     const message = { id: Date.now(), kind, text }
     setToast(message)
-    window.setTimeout(() => setToast((current) => current?.id === message.id ? null : current), 3200)
+    window.setTimeout(() => setToast((current) => current?.id === message.id ? null : current), 3600)
   }, [])
 
-  const adoptDocument = useCallback((next: MarkdownDocument) => {
-    setActiveDocument(next)
-    setContent(next.content)
-    setSavedContent(next.content)
-    documentTitle(next.name)
-  }, [])
+  const lib = useLibrary(notify)
+  const tabs = useTabs(notify)
+  const { library, chooseFile, chooseFolder, acceptOpen, closeRoot: closeLibraryRoot } = lib
+  const { activeTab, openPath, insertDocument, closeTabs } = tabs
 
-  const loadDocument = useCallback(async (filePath: string) => {
-    try {
-      const next = await window.prismquill.readDocument(filePath)
-      adoptDocument(next)
-    } catch (error) {
-      notify('error', error instanceof Error ? error.message : 'Could not open document.')
-    }
-  }, [adoptDocument, notify])
+  const [mode, setModeState] = useState<ViewMode>(storedMode)
+  const [sidebarOpen, setSidebarOpen] = useState(() => storedBoolean('prismquill.sidebar', true))
+  const [outlineOpen, setOutlineOpen] = useState(() => storedBoolean('prismquill.outline', true))
+  const [sidebarWidth, setSidebarWidth] = useState(storedWidth)
+  const [dark, setDark] = useState(() => storedBoolean('prismquill.dark', true))
+  const [quickOpen, setQuickOpen] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [cursor, setCursor] = useState<CursorPosition | null>(null)
+  const [previewHeadings, setPreviewHeadings] = useState<Heading[]>([])
+  const [previewActive, setPreviewActive] = useState(-1)
+  const editorRef = useRef<EditorHandle>(null)
+  const previewRef = useRef<PreviewHandle>(null)
 
-  const adoptWorkspace = useCallback(async (next: Workspace) => {
-    setWorkspace(next)
-    const preferred = preferredDocument(next.tree)
-    if (preferred) await loadDocument(preferred.path)
-    else {
-      setActiveDocument(null)
-      setContent('')
-      setSavedContent('')
-    }
-    setRecent(await window.prismquill.getRecent())
-  }, [loadDocument])
+  const anyDirty = tabs.tabs.some(isDirty)
+  const activeRoot = activeTab ? findRootFor(library.roots, activeTab.path) : null
+  const files = useMemo(() => libraryFiles(library.roots), [library.roots])
+  const livePaths = useMemo(() => tabs.tabs.map((tab) => tab.path), [tabs.tabs])
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    localStorage.setItem('prismquill.dark', String(dark))
+    store('prismquill.dark', String(dark))
   }, [dark])
 
   useEffect(() => {
-    Promise.all([window.prismquill.getWorkspace(), window.prismquill.getRecent()])
-      .then(async ([initialWorkspace, initialRecent]) => {
-        setRecent(initialRecent)
-        if (initialWorkspace) await adoptWorkspace(initialWorkspace)
+    document.title = activeTab ? `${isDirty(activeTab) ? '● ' : ''}${activeTab.name} — PrismQuill MD` : 'PrismQuill MD'
+  }, [activeTab])
+
+  /** Opens the document an open/recent/CLI request points at: the file itself, or a folder's README. */
+  const showOpened = useCallback(async (result: OpenResult | null) => {
+    if (!result) return
+    if (result.kind === 'file') {
+      await openPath(result.targetPath, { preview: false })
+      return
+    }
+    const root = result.library.roots.find((candidate) => candidate.rootPath === result.rootPath)
+    if (!root) return
+    const nodes = result.targetPath === root.rootPath ? root.tree : findNode(root.tree, result.targetPath)?.children ?? []
+    const preferred = preferredDocument(nodes)
+    if (preferred) await openPath(preferred.path, { preview: true })
+  }, [openPath])
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([window.prismquill.getInitialState(), window.prismquill.getRecent()])
+      .then(async ([initial, recent]) => {
+        if (cancelled) return
+        lib.setLibrary(initial.library)
+        lib.setRecent(recent)
+        await tabs.restore(initial.session)
+        if (initial.opened) await showOpened(initial.opened)
+        else if (initial.session.tabs.length === 0 && initial.library.roots[0]) {
+          const preferred = preferredDocument(initial.library.roots[0].tree)
+          if (preferred) await openPath(preferred.path, { preview: true })
+        }
       })
       .catch((error) => notify('error', error instanceof Error ? error.message : 'Could not initialize PrismQuill.'))
-      .finally(() => setLoading(false))
-  }, [adoptWorkspace, notify])
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+    // Runs once on startup.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
-  const confirmDiscard = useCallback(() => !dirty || window.confirm(`Discard unsaved changes to ${activeDocument?.name ?? 'this document'}?`), [dirty, activeDocument?.name])
+  const openFile = useCallback(async () => showOpened(await chooseFile()), [chooseFile, showOpened])
+  const openFolder = useCallback(async () => showOpened(await chooseFolder()), [chooseFolder, showOpened])
 
-  const openFile = useCallback(async () => {
-    if (!confirmDiscard()) return
-    try {
-      const next = await window.prismquill.chooseFile()
-      if (next) await adoptWorkspace(next)
-    } catch (error) {
-      notify('error', error instanceof Error ? error.message : 'Could not open file.')
-    }
-  }, [adoptWorkspace, confirmDiscard, notify])
+  const selectNode = useCallback((node: TreeNode, pin: boolean) => {
+    if (node.kind === 'file') void openPath(node.path, { preview: !pin })
+  }, [openPath])
 
-  const openFolder = useCallback(async () => {
-    if (!confirmDiscard()) return
-    try {
-      const next = await window.prismquill.chooseFolder()
-      if (next) await adoptWorkspace(next)
-    } catch (error) {
-      notify('error', error instanceof Error ? error.message : 'Could not open folder.')
-    }
-  }, [adoptWorkspace, confirmDiscard, notify])
-
-  const save = useCallback(async () => {
-    if (!activeDocument || !dirty || saving) return
-    setSaving(true)
-    try {
-      let result = await window.prismquill.saveDocument({
-        path: activeDocument.path,
-        content,
-        expectedMtimeMs: activeDocument.mtimeMs,
-      })
-      if (result.conflict) {
-        const overwrite = window.confirm(`${activeDocument.name} changed outside PrismQuill. Overwrite the external version?`)
-        if (!overwrite) {
-          notify('error', 'Save canceled; the external version was preserved.')
-          return
-        }
-        result = await window.prismquill.saveDocument({
-          path: activeDocument.path,
-          content,
-          expectedMtimeMs: result.mtimeMs,
-          force: true,
-        })
-      }
-      setActiveDocument({ ...activeDocument, content, mtimeMs: result.mtimeMs })
-      setSavedContent(content)
-      notify('success', 'Document saved')
-    } catch (error) {
-      notify('error', error instanceof Error ? error.message : 'Could not save document.')
-    } finally {
-      setSaving(false)
-    }
-  }, [activeDocument, content, dirty, notify, saving])
-
-  const selectFile = useCallback(async (node: TreeNode) => {
-    if (node.kind !== 'file' || node.path === activeDocument?.path) return
-    if (!confirmDiscard()) return
-    await loadDocument(node.path)
-  }, [activeDocument?.path, confirmDiscard, loadDocument])
-
-  const refresh = useCallback(async () => {
-    try {
-      const next = await window.prismquill.refreshWorkspace()
-      if (next) setWorkspace(next)
-      notify('success', 'Library refreshed')
-    } catch (error) {
-      notify('error', error instanceof Error ? error.message : 'Could not refresh library.')
-    }
-  }, [notify])
-
-  const openRecent = useCallback(async (item: RecentItem) => {
-    if (!confirmDiscard()) return
-    try {
-      await adoptWorkspace(await window.prismquill.openRecent(item.path))
-    } catch (error) {
-      notify('error', error instanceof Error ? error.message : 'Recent path is unavailable.')
-      setRecent(await window.prismquill.getRecent())
-    }
-  }, [adoptWorkspace, confirmDiscard, notify])
+  const closeRoot = useCallback(async (root: LibraryRoot) => {
+    if (!closeTabs((tab) => isWithinRoot(root, tab.path))) return
+    await closeLibraryRoot(root.rootPath)
+  }, [closeLibraryRoot, closeTabs])
 
   const navigate = useCallback(async (href: string) => {
-    if (!activeDocument || !href) return
+    if (!activeTab || !href) return
     if (href.startsWith('#')) {
-      documentElement(href)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      previewRef.current?.scrollToId(decodeHash(href))
       return
     }
     if (/^(?:https?:|mailto:)/i.test(href)) {
       try { await window.prismquill.openExternal(href) } catch (error) { notify('error', error instanceof Error ? error.message : 'Could not open link.') }
       return
     }
-    if (!confirmDiscard()) return
     try {
-      const next = await window.prismquill.openRelative(activeDocument.path, href)
-      adoptDocument(next)
+      insertDocument(await window.prismquill.openRelative(activeTab.path, href), true)
       const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
-      if (hash) requestAnimationFrame(() => documentElement(hash)?.scrollIntoView({ block: 'start' }))
+      if (hash) window.setTimeout(() => previewRef.current?.scrollToId(decodeHash(hash), false), 60)
     } catch (error) {
       notify('error', error instanceof Error ? error.message : 'Could not open linked document.')
     }
-  }, [activeDocument, adoptDocument, confirmDiscard, notify])
+  }, [activeTab, insertDocument, notify])
 
-  function setMode(next: ViewMode) {
+  const setMode = useCallback((next: ViewMode) => {
     setModeState(next)
-    localStorage.setItem('prismquill.mode', next)
+    store('prismquill.mode', next)
+  }, [])
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpen((current) => { store('prismquill.sidebar', String(!current)); return !current })
+  }, [])
+
+  const toggleOutline = useCallback(() => {
+    setOutlineOpen((current) => { store('prismquill.outline', String(!current)); return !current })
+  }, [])
+
+  const resizeSidebar = useCallback((width: number) => {
+    setSidebarWidth(width)
+    store('prismquill.sidebarWidth', String(width))
+  }, [])
+
+  const sourceHeadings = useMemo(() => mode === 'edit' && activeTab ? extractHeadings(activeTab.draft) : [], [mode, activeTab])
+  const headings = mode === 'edit' ? sourceHeadings : previewHeadings
+  const activeHeading = mode === 'edit' ? headingIndexAtLine(sourceHeadings, cursor?.line ?? 1) : previewActive
+
+  const updatePreviewHeadings = useCallback((next: Heading[]) => {
+    setPreviewHeadings((current) => sameHeadings(current, next) ? current : next)
+  }, [])
+
+  const selectHeading = useCallback((heading: Heading) => {
+    if (mode === 'edit' && heading.line) editorRef.current?.goToLine(heading.line)
+    else if (heading.id) previewRef.current?.scrollToId(heading.id)
+  }, [mode])
+
+  const menuHandlers = useRef<Partial<Record<MenuAction, () => void>>>({})
+  menuHandlers.current = {
+    'open-file': () => void openFile(),
+    'open-folder': () => void openFolder(),
+    'quick-open': () => { if (library.roots.length > 0) setQuickOpen(true) },
+    save: () => void tabs.saveActive(),
+    'save-all': () => void tabs.saveAll(),
+    'close-tab': () => { tabs.closeTab() },
+    'reopen-tab': () => void tabs.reopenClosed(),
+    'next-tab': () => tabs.cycle(1),
+    'prev-tab': () => tabs.cycle(-1),
+    refresh: () => void lib.refresh(),
+    'toggle-sidebar': toggleSidebar,
+    'toggle-outline': toggleOutline,
+    'toggle-edit': () => setMode(mode === 'edit' ? 'preview' : 'edit'),
   }
 
-  function toggleSidebar() {
-    setSidebarOpen((current) => {
-      localStorage.setItem('prismquill.sidebar', String(!current))
-      return !current
-    })
-  }
+  // Shortcuts are handled here (and also listed in the app menu for discoverability). preventDefault stops
+  // Electron from firing the matching menu accelerator; the timestamp guard covers any duplicate delivery.
+  const lastAction = useRef({ action: '', at: 0 })
+  const runAction = useCallback((action: MenuAction) => {
+    const now = performance.now()
+    if (lastAction.current.action === action && now - lastAction.current.at < 150) return
+    lastAction.current = { action, at: now }
+    menuHandlers.current[action]?.()
+  }, [])
 
-  useEffect(() => {
-    const removeMenu = window.prismquill.onMenuAction((action) => {
-      if (action === 'open-file') void openFile()
-      if (action === 'open-folder') void openFolder()
-      if (action === 'save') void save()
-    })
-    return removeMenu
-  }, [openFile, openFolder, save])
-
-  useEffect(() => {
-    return window.prismquill.onOpenRequest((targetPath) => {
-      if (!confirmDiscard()) {
-        void window.prismquill.rejectOpenRequest(targetPath)
-        return
-      }
-      window.prismquill.acceptOpenRequest(targetPath)
-        .then(adoptWorkspace)
-        .catch((error) => notify('error', error instanceof Error ? error.message : 'Could not open the requested path.'))
-    })
-  }, [adoptWorkspace, confirmDiscard, notify])
+  useEffect(() => window.prismquill.onMenuAction(runAction), [runAction])
 
   useEffect(() => {
     function handleKeyboard(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey)) return
-      const key = event.key.toLocaleLowerCase()
-      if (key === 's') { event.preventDefault(); void save() }
-      if (key === 'b') { event.preventDefault(); toggleSidebar() }
-      if (key === 'e') { event.preventDefault(); setMode(mode === 'edit' ? 'preview' : 'edit') }
+      const action = shortcutFor(event)
+      if (!action) return
+      event.preventDefault()
+      event.stopPropagation()
+      runAction(action)
     }
-    window.addEventListener('keydown', handleKeyboard)
-    return () => window.removeEventListener('keydown', handleKeyboard)
-  }, [mode, save])
+    window.addEventListener('keydown', handleKeyboard, true)
+    return () => window.removeEventListener('keydown', handleKeyboard, true)
+  }, [runAction])
+
+  useEffect(() => window.prismquill.onOpenRequest((targetPath) => {
+    void acceptOpen(targetPath).then(showOpened)
+  }), [acceptOpen, showOpened])
 
   useEffect(() => {
     function protectUnsaved(event: BeforeUnloadEvent) {
-      if (!dirty) return
+      if (!anyDirty) return
       event.preventDefault()
       event.returnValue = ''
     }
     window.addEventListener('beforeunload', protectUnsaved)
     return () => window.removeEventListener('beforeunload', protectUnsaved)
-  }, [dirty])
+  }, [anyDirty])
 
-  const emptyMessage = useMemo(() => workspace && workspace.fileCount === 0, [workspace])
+  if (loading) {
+    return (
+      <div className="splash" aria-busy="true">
+        <div className="splash-sidebar">{Array.from({ length: 9 }, (_, index) => <span key={index} style={{ width: `${45 + ((index * 37) % 45)}%` }} />)}</div>
+        <div className="splash-document"><span className="wide" /><span /><span /><span className="short" /></div>
+      </div>
+    )
+  }
 
-  if (loading) return <div className="splash"><div className="splash-prism" /><span>Opening PrismQuill…</span></div>
+  const breadcrumb = activeTab
+    ? [...(activeRoot?.kind === 'directory' ? [activeRoot.name] : []), ...activeTab.relativePath.split(/[\\/]/)]
+    : []
+  const showOutline = outlineOpen && Boolean(activeTab)
 
   return (
     <div className="app-shell">
       <Toolbar
-        workspaceName={workspace?.name}
-        activeName={activeDocument?.name}
-        dirty={dirty}
-        saving={saving}
+        breadcrumb={breadcrumb}
+        hasDocument={Boolean(activeTab)}
+        dirty={Boolean(activeTab && isDirty(activeTab))}
+        saving={Boolean(activeTab && tabs.savingPath === activeTab.path)}
         sidebarOpen={sidebarOpen}
+        outlineOpen={outlineOpen}
         dark={dark}
         mode={mode}
-        onOpenFile={openFile}
-        onOpenFolder={openFolder}
-        onRefresh={refresh}
-        onSave={save}
+        onQuickOpen={() => runAction('quick-open')}
+        onSave={() => void tabs.saveActive()}
         onToggleSidebar={toggleSidebar}
+        onToggleOutline={toggleOutline}
         onToggleTheme={() => setDark((current) => !current)}
         onMode={setMode}
       />
 
-      {!workspace ? (
-        <EmptyState recent={recent} onOpenFile={openFile} onOpenFolder={openFolder} onOpenRecent={openRecent} onClearRecent={async () => setRecent(await window.prismquill.clearRecent())} />
+      {library.roots.length === 0 ? (
+        <EmptyState recent={lib.recent} onOpenFile={openFile} onOpenFolder={openFolder} onOpenRecent={async (item) => showOpened(await lib.openRecent(item))} onClearRecent={lib.clearRecent} />
       ) : (
         <div className="workspace-shell">
-          {sidebarOpen && <Sidebar workspace={workspace} activePath={activeDocument?.path} onSelect={selectFile} />}
-          {activeDocument ? (
-            <div className="document-shell">
-              <DocumentPane document={activeDocument} content={content} mode={mode} onChange={setContent} onNavigate={navigate} />
-              <StatusBar document={activeDocument} content={content} dirty={dirty} />
-            </div>
-          ) : (
-            <main className="no-document">
-              {emptyMessage ? <FileQuestion size={42} /> : <AlertTriangle size={42} />}
-              <h2>{emptyMessage ? 'No Markdown files here' : 'No document selected'}</h2>
-              <p>{emptyMessage ? 'Add a .md or .markdown file, then refresh the library.' : 'Choose a document from the sidebar.'}</p>
-            </main>
+          {sidebarOpen && (
+            <Sidebar
+              library={library}
+              activePath={tabs.activePath}
+              width={sidebarWidth}
+              onResize={resizeSidebar}
+              onSelect={selectNode}
+              onCloseRoot={closeRoot}
+              onOpenFile={openFile}
+              onOpenFolder={openFolder}
+              onRefresh={() => void lib.refresh()}
+            />
           )}
+          <div className="document-shell">
+            <TabBar tabs={tabs.tabs} activePath={tabs.activePath} onSelect={tabs.setActivePath} onClose={(path) => { tabs.closeTab(path) }} onPin={tabs.pin} />
+            {activeTab ? (
+              <>
+                <div className="document-body">
+                  <DocumentPane
+                    tab={activeTab}
+                    mode={mode}
+                    livePaths={livePaths}
+                    editorRef={editorRef}
+                    previewRef={previewRef}
+                    onChange={tabs.updateDraft}
+                    onCursor={setCursor}
+                    onNavigate={navigate}
+                    onHeadings={updatePreviewHeadings}
+                    onActiveHeading={setPreviewActive}
+                  />
+                  {showOutline && <OutlinePanel headings={headings} activeIndex={activeHeading} onSelect={selectHeading} />}
+                </div>
+                <StatusBar tab={activeTab} rootName={activeRoot?.name} dirty={isDirty(activeTab)} mode={mode} cursor={cursor} />
+              </>
+            ) : (
+              <main className="no-document">
+                <FileQuestion size={36} strokeWidth={1.5} />
+                <h2>No document open</h2>
+                <p>Pick a file from the explorer, or jump straight to one.</p>
+                <button className="ghost-button" onClick={() => setQuickOpen(true)}><Search size={14} /> Quick Open <kbd>Ctrl</kbd><kbd>P</kbd></button>
+              </main>
+            )}
+          </div>
         </div>
       )}
-      {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
+      {quickOpen && (
+        <QuickOpen
+          files={files}
+          recentPaths={tabs.recentPaths}
+          onClose={() => { setQuickOpen(false); editorRef.current?.focus() }}
+          onOpen={(path) => { setQuickOpen(false); void tabs.openPath(path, { preview: false }) }}
+        />
+      )}
+      {toast && <Toast key={toast.id} toast={toast} onClose={() => setToast(null)} />}
     </div>
   )
 }
 
-function documentElement(hash: string) {
-  try { return document.getElementById(decodeURIComponent(hash.slice(1))) } catch { return null }
+const SHORTCUTS: Array<[string, MenuAction]> = [
+  ['ctrl+o', 'open-file'],
+  ['ctrl+shift+o', 'open-folder'],
+  ['ctrl+p', 'quick-open'],
+  ['ctrl+s', 'save'],
+  ['ctrl+alt+s', 'save-all'],
+  ['ctrl+w', 'close-tab'],
+  ['ctrl+shift+t', 'reopen-tab'],
+  ['ctrl+tab', 'next-tab'],
+  ['ctrl+shift+tab', 'prev-tab'],
+  ['ctrl+b', 'toggle-sidebar'],
+  ['ctrl+shift+l', 'toggle-outline'],
+  ['ctrl+e', 'toggle-edit'],
+  ['f5', 'refresh'],
+]
+
+function shortcutFor(event: KeyboardEvent): MenuAction | null {
+  const combo = [event.ctrlKey || event.metaKey ? 'ctrl' : '', event.shiftKey ? 'shift' : '', event.altKey ? 'alt' : '', event.key.toLocaleLowerCase()]
+    .filter(Boolean)
+    .join('+')
+  return SHORTCUTS.find(([shortcut]) => shortcut === combo)?.[1] ?? null
 }
 
-function documentTitle(name: string) {
-  document.title = `${name} — PrismQuill MD`
+function decodeHash(hash: string) {
+  try { return decodeURIComponent(hash.slice(1)) } catch { return hash.slice(1) }
 }

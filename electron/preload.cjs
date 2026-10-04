@@ -2,12 +2,14 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('prismquill', {
   platform: process.platform,
-  getWorkspace: () => ipcRenderer.invoke('workspace:get'),
+  getInitialState: () => ipcRenderer.invoke('library:initial'),
   chooseFile: () => ipcRenderer.invoke('workspace:choose-file'),
   chooseFolder: () => ipcRenderer.invoke('workspace:choose-folder'),
   acceptOpenRequest: (targetPath) => ipcRenderer.invoke('workspace:accept-open', targetPath),
   rejectOpenRequest: (targetPath) => ipcRenderer.invoke('workspace:reject-open', targetPath),
-  refreshWorkspace: () => ipcRenderer.invoke('workspace:refresh'),
+  refreshLibrary: () => ipcRenderer.invoke('library:refresh'),
+  closeRoot: (rootPath) => ipcRenderer.invoke('library:close-root', rootPath),
+  updateSession: (state) => ipcRenderer.invoke('session:update', state),
   getRecent: () => ipcRenderer.invoke('recent:list'),
   openRecent: (targetPath) => ipcRenderer.invoke('recent:open', targetPath),
   clearRecent: () => ipcRenderer.invoke('recent:clear'),

@@ -7,6 +7,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // Loaded from disk by Electron, so a large main chunk costs no network time.
+    chunkSizeWarningLimit: 1200,
   },
   test: {
     environment: 'jsdom',

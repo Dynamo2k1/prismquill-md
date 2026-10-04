@@ -50,7 +50,8 @@ export function renderMarkdown(source: string, currentFile: string): string {
 
   return DOMPurify.sanitize(markdown.render(source), {
     ADD_ATTR: ['loading'],
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|data|prismquill):|[#./]|\.\.)/i,
+    // Allowed schemes, or a scheme-less relative path such as `book/intro.md` (DOMPurify's default shape).
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|data|prismquill):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
   })
 }
 

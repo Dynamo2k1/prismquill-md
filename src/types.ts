@@ -6,7 +6,7 @@ export type TreeNode = {
   children?: TreeNode[]
 }
 
-export type Workspace = {
+export type LibraryRoot = {
   kind: 'file' | 'directory'
   rootPath: string
   name: string
@@ -15,12 +15,44 @@ export type Workspace = {
   issues: string[]
 }
 
+export type Library = {
+  roots: LibraryRoot[]
+}
+
+export type OpenResult = {
+  library: Library
+  rootPath: string
+  targetPath: string
+  kind: 'file' | 'directory'
+}
+
+export type SessionTab = {
+  path: string
+  preview: boolean
+}
+
+export type SessionState = {
+  tabs: SessionTab[]
+  activePath: string | null
+}
+
+export type InitialState = {
+  library: Library
+  session: SessionState
+  opened: OpenResult | null
+}
+
 export type MarkdownDocument = {
   path: string
   name: string
   relativePath: string
   content: string
   mtimeMs: number
+}
+
+export type Tab = MarkdownDocument & {
+  draft: string
+  preview: boolean
 }
 
 export type RecentItem = {
@@ -42,19 +74,46 @@ export type SaveResult = {
   mtimeMs: number
 }
 
+export type Heading = {
+  level: number
+  text: string
+  id?: string
+  line?: number
+}
+
+export type CursorPosition = {
+  line: number
+  column: number
+}
+
 export type ViewMode = 'preview' | 'split' | 'edit'
-export type MenuAction = 'open-file' | 'open-folder' | 'save'
+export type MenuAction =
+  | 'open-file'
+  | 'open-folder'
+  | 'quick-open'
+  | 'save'
+  | 'save-all'
+  | 'close-tab'
+  | 'reopen-tab'
+  | 'next-tab'
+  | 'prev-tab'
+  | 'refresh'
+  | 'toggle-sidebar'
+  | 'toggle-outline'
+  | 'toggle-edit'
 
 export type PrismQuillApi = {
   platform: string
-  getWorkspace: () => Promise<Workspace | null>
-  chooseFile: () => Promise<Workspace | null>
-  chooseFolder: () => Promise<Workspace | null>
-  acceptOpenRequest: (targetPath: string) => Promise<Workspace>
+  getInitialState: () => Promise<InitialState>
+  chooseFile: () => Promise<OpenResult | null>
+  chooseFolder: () => Promise<OpenResult | null>
+  acceptOpenRequest: (targetPath: string) => Promise<OpenResult>
   rejectOpenRequest: (targetPath: string) => Promise<void>
-  refreshWorkspace: () => Promise<Workspace | null>
+  refreshLibrary: () => Promise<Library>
+  closeRoot: (rootPath: string) => Promise<Library>
+  updateSession: (state: SessionState) => Promise<void>
   getRecent: () => Promise<RecentItem[]>
-  openRecent: (targetPath: string) => Promise<Workspace>
+  openRecent: (targetPath: string) => Promise<OpenResult>
   clearRecent: () => Promise<RecentItem[]>
   readDocument: (filePath: string) => Promise<MarkdownDocument>
   saveDocument: (request: SaveRequest) => Promise<SaveResult>

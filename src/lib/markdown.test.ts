@@ -24,4 +24,11 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('# Hello, World!', '/docs/README.md')).toContain('id="hello-world"')
     expect(slugify('  ABI & Memory  ')).toBe('abi-memory')
   })
+
+  it('keeps plain relative document links and drops script URLs', () => {
+    const html = renderMarkdown('[next](book/intro.md#start) [bad](javascript:alert(1)) [up](../README.md)', '/docs/README.md')
+    expect(html).toContain('href="book/intro.md#start"')
+    expect(html).toContain('href="../README.md"')
+    expect(html).not.toMatch(/href="javascript:/i)
+  })
 })
