@@ -1,8 +1,10 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell } = require('electron')
 const fs = require('node:fs/promises')
 const fsSync = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
-const { pickEvictableRoot } = require('./library-utils.cjs')
+const { pathToFileURL, fileURLToPath } = require('node:url')
+const { pickEvictableRoot, validateEntryName, withMarkdownExtension, assetFileName } = require('./library-utils.cjs')
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -27,6 +29,10 @@ const MAX_TREE_FILES = 5000
 
 const MAX_ROOTS = 50
 const SESSION_TABS_LIMIT = 100
+const MAX_ASSET_BYTES = 25 * 1024 * 1024
+const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024
+const MAX_SEARCH_RESULTS = 1000
+const WATCH_DEBOUNCE_MS = 300
 
 let mainWindow = null
 let roots = []
@@ -241,6 +247,7 @@ async function addRoot(targetPath) {
   if (kind === 'directory') roots = roots.filter((existing) => !isInside(canonical, existing.rootPath))
   makeRoomForRoot()
   roots.push(root)
+  syncWatchers()
   return { kind, canonical, rootPath: canonical }
 }
 
@@ -251,12 +258,14 @@ function makeRoomForRoot() {
     if (!evict) throw new Error(`PrismQuill can keep up to ${MAX_ROOTS} folders and open files. Close a folder from the sidebar to open more.`)
     roots = roots.filter((root) => root !== evict)
   }
+  syncWatchers()
 }
 
 /** Removes every single-file entry that has no open tab. */
 function closeUnusedFiles() {
   const open = new Set(sessionState.tabs.map((tab) => tab.path))
   roots = roots.filter((root) => root.kind !== 'file' || open.has(root.rootPath))
+  syncWatchers()
   scheduleSessionWrite()
   return serializeLibrary()
 }
@@ -273,6 +282,7 @@ async function openRoot(targetPath) {
 async function closeRoot(rootPath) {
   if (typeof rootPath !== 'string') throw new Error('Invalid library item.')
   roots = roots.filter((root) => root.rootPath !== rootPath)
+  syncWatchers()
   scheduleSessionWrite()
   return serializeLibrary()
 }
@@ -293,7 +303,73 @@ async function refreshLibrary() {
     next.push({ ...root, ...(await scanDirectory(root.rootPath)) })
   }
   roots = next
+  syncWatchers()
   scheduleSessionWrite()
+  return serializeLibrary()
+}
+
+/* ───────────────────────── Live file watching ───────────────────────── */
+
+const watchers = new Map()
+const pendingChanges = new Map()
+
+function syncWatchers() {
+  const wanted = new Set(roots.map((root) => root.rootPath))
+  for (const [rootPath, watcher] of watchers) {
+    if (!wanted.has(rootPath)) {
+      watcher.close()
+      watchers.delete(rootPath)
+    }
+  }
+  for (const root of roots) {
+    if (watchers.has(root.rootPath)) continue
+    try {
+      const watcher = fsSync.watch(root.rootPath, { recursive: root.kind === 'directory', persistent: false }, (_event, name) => {
+        if (name && String(name).split(/[\\/]/).some((part) => part.startsWith('.') || IGNORED_DIRECTORIES.has(part))) return
+        const changed = root.kind === 'file' ? root.rootPath : name ? path.join(root.rootPath, String(name)) : root.rootPath
+        queueChange(root.rootPath, changed)
+      })
+      watcher.on('error', () => { watcher.close(); watchers.delete(root.rootPath) })
+      watchers.set(root.rootPath, watcher)
+    } catch { /* Watching is best effort; F5 still refreshes. */ }
+  }
+}
+
+function queueChange(rootPath, changedPath) {
+  const entry = pendingChanges.get(rootPath) ?? { paths: new Set(), timer: null }
+  entry.paths.add(changedPath)
+  clearTimeout(entry.timer)
+  entry.timer = setTimeout(() => { flushChanges(rootPath).catch(() => {}) }, WATCH_DEBOUNCE_MS)
+  pendingChanges.set(rootPath, entry)
+}
+
+async function flushChanges(rootPath) {
+  const entry = pendingChanges.get(rootPath)
+  pendingChanges.delete(rootPath)
+  const root = roots.find((candidate) => candidate.rootPath === rootPath)
+  if (!entry || !root) return
+  const changedPaths = [...entry.paths]
+  const structural = root.kind === 'directory' && changedPaths.some((changed) => !isMarkdown(changed) || !fsSync.existsSync(changed) || !findTreeNode(root.tree, changed))
+  if (structural) {
+    try { Object.assign(root, await scanDirectory(root.rootPath)) } catch { /* Keep the previous tree. */ }
+  }
+  mainWindow?.webContents.send('library:changed', { library: structural ? serializeLibrary() : null, changedPaths })
+}
+
+function findTreeNode(nodes, target) {
+  for (const node of nodes) {
+    if (node.path === target) return node
+    if (node.children && isInside(node.path, target)) {
+      const found = findTreeNode(node.children, target)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+async function rescanRootFor(canonical) {
+  const root = rootContaining(canonical)
+  if (root?.kind === 'directory') Object.assign(root, await scanDirectory(root.rootPath))
   return serializeLibrary()
 }
 
@@ -344,11 +420,23 @@ async function handleSave(request) {
   if (Buffer.byteLength(request.content, 'utf8') > MAX_DOCUMENT_BYTES) {
     throw new Error('This document is larger than the 20 MiB editor limit.')
   }
-  const canonical = await assertAllowed(request.path)
+  let canonical
+  let missing = false
+  try {
+    canonical = await assertAllowed(request.path)
+  } catch (error) {
+    // The file was deleted while open: saving recreates it, as long as it still belongs to the library.
+    if (fsSync.existsSync(request.path) || roots.length === 0) throw error
+    canonical = path.join(await fs.realpath(path.dirname(path.resolve(request.path))), path.basename(request.path))
+    if (!rootContaining(canonical)) throw error
+    missing = true
+  }
   if (!isMarkdown(canonical)) throw new Error('Only Markdown documents can be saved.')
-  const stat = await fs.stat(canonical)
-  if (!request.force && Number.isFinite(request.expectedMtimeMs) && Math.abs(stat.mtimeMs - request.expectedMtimeMs) > 1) {
-    return { conflict: true, mtimeMs: stat.mtimeMs }
+  if (!missing) {
+    const stat = await fs.stat(canonical)
+    if (!request.force && Number.isFinite(request.expectedMtimeMs) && Math.abs(stat.mtimeMs - request.expectedMtimeMs) > 1) {
+      return { conflict: true, mtimeMs: stat.mtimeMs }
+    }
   }
   await fs.writeFile(canonical, request.content, 'utf8')
   const updated = await fs.stat(canonical)
@@ -372,26 +460,287 @@ async function resolveRelativeDocument(currentFile, href) {
   return readDocument(candidate)
 }
 
+/** Reads an image referenced from a document, enforcing the same root and type checks as the preview. */
+async function loadAsset(assetUrl) {
+  const url = new URL(assetUrl)
+  if (url.protocol !== 'prismquill:' || url.hostname !== 'asset') throw new Error('Not found')
+  const from = url.searchParams.get('from')
+  const source = url.searchParams.get('src')
+  if (!from || !source || /^[a-z][a-z0-9+.-]*:/i.test(source)) throw new Error('Bad request')
+  const current = await assertAllowed(from)
+  let relative = stripLinkSuffix(source)
+  try { relative = decodeURIComponent(relative) } catch { /* Use the raw path. */ }
+  const candidate = path.resolve(path.dirname(current), relative)
+  const canonical = await assertAllowed(candidate)
+  const contentType = IMAGE_TYPES.get(path.extname(canonical).toLowerCase())
+  if (!contentType) throw new Error('Unsupported image type')
+  const stat = await fs.stat(canonical)
+  if (!stat.isFile() || stat.size > MAX_ASSET_BYTES) throw new Error('Image unavailable')
+  return { data: await fs.readFile(canonical), contentType }
+}
+
 async function handleAssetRequest(request) {
   try {
-    const url = new URL(request.url)
-    if (url.hostname !== 'asset') return new Response('Not found', { status: 404 })
-    const from = url.searchParams.get('from')
-    const source = url.searchParams.get('src')
-    if (!from || !source || /^[a-z][a-z0-9+.-]*:/i.test(source)) {
-      return new Response('Bad request', { status: 400 })
-    }
-    const current = await assertAllowed(from)
-    const candidate = path.resolve(path.dirname(current), stripLinkSuffix(source))
-    const canonical = await assertAllowed(candidate)
-    const contentType = IMAGE_TYPES.get(path.extname(canonical).toLowerCase())
-    if (!contentType) return new Response('Unsupported image type', { status: 415 })
-    const stat = await fs.stat(canonical)
-    if (!stat.isFile() || stat.size > 25 * 1024 * 1024) return new Response('Image unavailable', { status: 413 })
-    const data = await fs.readFile(canonical)
+    const { data, contentType } = await loadAsset(request.url)
     return new Response(data, { headers: { 'Content-Type': contentType, 'Cache-Control': 'no-store' } })
   } catch {
     return new Response('Not found', { status: 404 })
+  }
+}
+
+/* ───────────────────────── Images pasted into the editor ───────────────────────── */
+
+async function saveAsset(currentFile, bytes, extension) {
+  const current = await assertAllowed(currentFile)
+  const ext = String(extension ?? '').toLowerCase()
+  if (!IMAGE_TYPES.has(ext)) throw new Error('Only PNG, JPEG, GIF, WebP, SVG and AVIF images can be pasted.')
+  const data = Buffer.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes ?? []))
+  if (data.length === 0) throw new Error('The pasted image is empty.')
+  if (data.length > MAX_ASSET_BYTES) throw new Error('Images larger than 25 MiB cannot be pasted.')
+  const directory = path.join(path.dirname(current), 'assets')
+  await fs.mkdir(directory, { recursive: true })
+  const original = assetFileName(current, ext)
+  let name = original
+  for (let attempt = 2; fsSync.existsSync(path.join(directory, name)); attempt += 1) {
+    name = original.replace(/(\.[a-z0-9]+)$/i, `-${attempt}$1`)
+  }
+  await fs.writeFile(path.join(directory, name), data, { flag: 'wx' })
+  return `assets/${name}`
+}
+
+/* ───────────────────────── File management ───────────────────────── */
+
+async function directoryFor(targetPath) {
+  const canonical = await assertAllowed(targetPath)
+  const stat = await fs.stat(canonical)
+  const directory = stat.isDirectory() ? canonical : path.dirname(canonical)
+  // A single opened file has no folder in the library; creating siblings would escape it.
+  if (!rootContaining(directory) || rootContaining(directory).kind !== 'directory') {
+    throw new Error('New files can only be created inside an open folder.')
+  }
+  return directory
+}
+
+async function createEntry(parentPath, name, kind) {
+  const directory = await directoryFor(parentPath)
+  const valid = validateEntryName(name)
+  const target = path.join(directory, kind === 'file' ? withMarkdownExtension(valid) : valid)
+  if (fsSync.existsSync(target)) throw new Error(`${path.basename(target)} already exists.`)
+  if (kind === 'file') {
+    const title = path.basename(target, path.extname(target))
+    await fs.writeFile(target, `# ${title}\n\n`, { encoding: 'utf8', flag: 'wx' })
+  } else {
+    await fs.mkdir(target)
+  }
+  return { library: await rescanRootFor(target), path: target }
+}
+
+async function renameEntry(targetPath, name) {
+  const canonical = await assertAllowed(targetPath)
+  const root = rootContaining(canonical)
+  if (root.rootPath === canonical) throw new Error('Rename library folders and files from your file manager.')
+  const stat = await fs.stat(canonical)
+  let next = validateEntryName(name)
+  if (stat.isFile()) {
+    if (!isMarkdown(canonical)) throw new Error('Only Markdown files can be renamed here.')
+    next = withMarkdownExtension(next)
+  }
+  const target = path.join(path.dirname(canonical), next)
+  if (target === canonical) return { library: serializeLibrary(), path: canonical }
+  const caseOnly = target.toLowerCase() === canonical.toLowerCase()
+  if (!caseOnly && fsSync.existsSync(target)) throw new Error(`${next} already exists.`)
+  await fs.rename(canonical, target)
+  return { library: await rescanRootFor(target), path: target }
+}
+
+async function deleteEntry(targetPath) {
+  const canonical = await assertAllowed(targetPath)
+  const root = rootContaining(canonical)
+  if (root.rootPath === canonical) throw new Error('Use Close to remove a library folder; it will not be deleted.')
+  const stat = await fs.stat(canonical)
+  if (stat.isFile() && !isMarkdown(canonical)) throw new Error('Only Markdown files can be deleted here.')
+  await shell.trashItem(canonical)
+  return { library: await rescanRootFor(path.dirname(canonical)), path: canonical }
+}
+
+/* ───────────────────────── Full-text search ───────────────────────── */
+
+function libraryFilePaths() {
+  const files = []
+  const walk = (nodes) => {
+    for (const node of nodes) {
+      if (node.kind === 'file') files.push(node.path)
+      else if (node.children) walk(node.children)
+    }
+  }
+  for (const root of roots) walk(root.tree)
+  return [...new Set(files)]
+}
+
+function buildMatcher(request) {
+  const query = typeof request?.query === 'string' ? request.query : ''
+  if (!query.trim() || query.length > 500) return null
+  const flags = request.caseSensitive ? 'g' : 'gi'
+  if (request.regex) {
+    try { return new RegExp(query, flags) } catch (error) { throw new Error(`Invalid regular expression: ${error.message}`) }
+  }
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(request.wholeWord ? `\\b${escaped}\\b` : escaped, flags)
+}
+
+async function searchLibrary(request) {
+  const matcher = buildMatcher(request)
+  if (!matcher) return { results: [], truncated: false, fileCount: 0 }
+  const results = []
+  let fileCount = 0
+  for (const filePath of libraryFilePaths()) {
+    let content
+    try {
+      const stat = await fs.stat(filePath)
+      if (stat.size > MAX_SEARCH_FILE_BYTES) continue
+      content = await fs.readFile(filePath, 'utf8')
+    } catch { continue }
+    const root = rootContaining(filePath)
+    const lines = content.split(/\r?\n/)
+    let matchedFile = false
+    for (let index = 0; index < lines.length; index += 1) {
+      const text = lines[index]
+      matcher.lastIndex = 0
+      const match = matcher.exec(text)
+      if (!match) continue
+      if (match[0].length === 0) { matcher.lastIndex += 1; continue }
+      matchedFile = true
+      const start = Math.max(0, match.index - 60)
+      results.push({
+        path: filePath,
+        name: path.basename(filePath),
+        relativePath: root?.kind === 'directory' ? path.relative(root.rootPath, filePath) : path.basename(filePath),
+        rootName: root?.name ?? '',
+        line: index + 1,
+        column: match.index + 1,
+        text: text.slice(start, start + 220),
+        matchStart: match.index - start,
+        matchLength: Math.min(match[0].length, 220),
+      })
+      if (results.length >= MAX_SEARCH_RESULTS) return { results, truncated: true, fileCount: fileCount + 1 }
+    }
+    if (matchedFile) fileCount += 1
+  }
+  return { results, truncated: false, fileCount }
+}
+
+/* ───────────────────────── Export ───────────────────────── */
+
+const appDistDirectory = path.join(__dirname, '..', 'dist')
+
+/** Inlines fonts referenced by the app's stylesheet so exported files render the same anywhere. */
+async function inlineFontUrls(css) {
+  const pattern = /url\((["']?)([^"')]+\.(?:woff2))\1\)/g
+  const urls = [...new Set([...css.matchAll(pattern)].map((match) => match[2]))]
+  const replacements = new Map()
+  let total = 0
+  for (const url of urls) {
+    try {
+      let data = null
+      if (url.startsWith('file:')) {
+        const filePath = fileURLToPath(url)
+        if (!isInside(appDistDirectory, path.resolve(filePath))) continue
+        data = await fs.readFile(filePath)
+      } else if (process.env.VITE_DEV_SERVER_URL && url.startsWith(process.env.VITE_DEV_SERVER_URL)) {
+        const response = await fetch(url)
+        if (response.ok) data = Buffer.from(await response.arrayBuffer())
+      }
+      if (!data || total + data.length > 12 * 1024 * 1024) continue
+      total += data.length
+      replacements.set(url, `data:font/woff2;base64,${data.toString('base64')}`)
+    } catch { /* Fall back to system fonts. */ }
+  }
+  return css.replace(pattern, (whole, _quote, url) => replacements.has(url) ? `url("${replacements.get(url)}")` : whole)
+}
+
+async function inlineImages(html) {
+  const pattern = /src="(prismquill:\/\/asset\/[^"]+)"/g
+  const sources = [...new Set([...html.matchAll(pattern)].map((match) => match[1]))]
+  const replacements = new Map()
+  for (const source of sources) {
+    try {
+      const { data, contentType } = await loadAsset(source.replace(/&amp;/g, '&'))
+      replacements.set(source, `data:${contentType};base64,${data.toString('base64')}`)
+    } catch { replacements.set(source, '') }
+  }
+  return html.replace(pattern, (_whole, source) => `src="${replacements.get(source) ?? ''}"`)
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
+}
+
+async function buildExportPage(request, canonical) {
+  const css = await inlineFontUrls(typeof request.css === 'string' ? request.css : '')
+  const body = await inlineImages(request.html)
+  const title = path.basename(canonical, path.extname(canonical))
+  return `<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="PrismQuill MD">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:">
+<title>${escapeHtml(title)}</title>
+<style>${css}
+html, body { width: auto; height: auto; overflow: visible; min-width: 0; background: var(--preview-bg, #fff); }
+body { margin: 0; }
+.markdown-body { margin: 0 auto; }
+.heading-anchor, .copy-code { display: none !important; }
+@media print { .markdown-body { padding: 0 3px !important; max-width: none !important; } .preview-pane, .markdown-body { overflow: visible !important; } .code-frame, pre, table, .callout, .mermaid-block, img { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<article class="markdown-body">${body}</article>
+</body>
+</html>
+`
+}
+
+async function exportDocument(request) {
+  if (!request || typeof request.path !== 'string' || typeof request.html !== 'string') throw new Error('Invalid export request.')
+  const format = request.format === 'pdf' ? 'pdf' : 'html'
+  const canonical = await assertAllowed(request.path)
+  const base = path.basename(canonical, path.extname(canonical))
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: format === 'pdf' ? 'Export as PDF' : 'Export as HTML',
+    defaultPath: path.join(path.dirname(canonical), `${base}.${format}`),
+    filters: format === 'pdf' ? [{ name: 'PDF', extensions: ['pdf'] }] : [{ name: 'HTML', extensions: ['html', 'htm'] }],
+  })
+  if (result.canceled || !result.filePath) return null
+  const page = await buildExportPage(request, canonical)
+  if (format === 'html') {
+    await fs.writeFile(result.filePath, page, 'utf8')
+    return { path: result.filePath }
+  }
+
+  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'prismquill-export-'))
+  const htmlPath = path.join(temporary, 'export.html')
+  const printer = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
+  })
+  try {
+    await fs.writeFile(htmlPath, page, 'utf8')
+    await printer.loadURL(pathToFileURL(htmlPath).toString())
+    const pdf = await printer.webContents.printToPDF({
+      printBackground: true,
+      pageSize: 'A4',
+      margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 },
+      displayHeaderFooter: true,
+      headerTemplate: '<span></span>',
+      footerTemplate: '<div style="width:100%;font-size:8px;color:#888;text-align:center;font-family:sans-serif"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+    })
+    await fs.writeFile(result.filePath, pdf)
+    return { path: result.filePath }
+  } finally {
+    printer.destroy()
+    fs.rm(temporary, { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -414,7 +763,7 @@ function sendMenuAction(action) {
 }
 
 function installMenu() {
-  const item = (label, accelerator, action) => ({ label, accelerator, click: () => sendMenuAction(action) })
+  const item = (label, accelerator, action) => ({ label, ...(accelerator ? { accelerator } : {}), click: () => sendMenuAction(action) })
   const template = [
     {
       label: 'File',
@@ -422,9 +771,13 @@ function installMenu() {
         item('Open Markdown…', 'CmdOrCtrl+O', 'open-file'),
         item('Open Folder…', 'CmdOrCtrl+Shift+O', 'open-folder'),
         item('Quick Open…', 'CmdOrCtrl+P', 'quick-open'),
+        item('New Markdown File…', 'CmdOrCtrl+N', 'new-file'),
         { type: 'separator' },
         item('Save', 'CmdOrCtrl+S', 'save'),
         item('Save All', 'CmdOrCtrl+Alt+S', 'save-all'),
+        { type: 'separator' },
+        item('Export as HTML…', null, 'export-html'),
+        item('Export as PDF…', null, 'export-pdf'),
         { type: 'separator' },
         item('Close Tab', 'CmdOrCtrl+W', 'close-tab'),
         item('Reopen Closed Tab', 'CmdOrCtrl+Shift+T', 'reopen-tab'),
@@ -434,13 +787,23 @@ function installMenu() {
         { role: 'quit' },
       ],
     },
-    { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+        { type: 'separator' },
+        item('Find in Library…', 'CmdOrCtrl+Shift+F', 'search'),
+        item('Command Palette…', 'CmdOrCtrl+Shift+P', 'command-palette'),
+      ],
+    },
     {
       label: 'View',
       submenu: [
-        item('Toggle Sidebar', 'CmdOrCtrl+B', 'toggle-sidebar'),
+        item('Toggle Sidebar', 'CmdOrCtrl+\\', 'toggle-sidebar'),
         item('Toggle Outline', 'CmdOrCtrl+Shift+L', 'toggle-outline'),
         item('Toggle Edit / Preview', 'CmdOrCtrl+E', 'toggle-edit'),
+        item('Focus Mode', 'CmdOrCtrl+Shift+Enter', 'toggle-focus'),
+        item('Keyboard Shortcuts', 'CmdOrCtrl+/', 'shortcuts'),
         { type: 'separator' },
         item('Next Tab', 'Ctrl+Tab', 'next-tab'),
         item('Previous Tab', 'Ctrl+Shift+Tab', 'prev-tab'),
@@ -530,6 +893,29 @@ ipcMain.handle('recent:open', async (_event, targetPath) => {
 })
 ipcMain.handle('document:read', (_event, filePath) => readDocument(filePath))
 ipcMain.handle('document:save', (_event, request) => handleSave(request))
+ipcMain.handle('tour:open', async () => {
+  const directory = path.join(app.getPath('userData'), 'tour')
+  const target = path.join(directory, 'Welcome to PrismQuill.md')
+  await fs.mkdir(directory, { recursive: true })
+  if (!fsSync.existsSync(target)) await fs.writeFile(target, await fs.readFile(path.join(__dirname, 'tour.md'), 'utf8'), 'utf8')
+  return openRoot(target)
+})
+ipcMain.handle('document:export', (_event, request) => exportDocument(request))
+ipcMain.handle('asset:save', (_event, currentFile, bytes, extension) => saveAsset(currentFile, bytes, extension))
+ipcMain.handle('library:search', (_event, request) => searchLibrary(request))
+ipcMain.handle('file:create', (_event, parentPath, name) => createEntry(parentPath, name, 'file'))
+ipcMain.handle('folder:create', (_event, parentPath, name) => createEntry(parentPath, name, 'directory'))
+ipcMain.handle('file:rename', (_event, targetPath, name) => renameEntry(targetPath, name))
+ipcMain.handle('file:delete', (_event, targetPath) => deleteEntry(targetPath))
+ipcMain.handle('file:reveal', async (_event, targetPath) => { shell.showItemInFolder(await assertAllowed(targetPath)) })
+ipcMain.handle('document:stat', async (_event, filePath) => {
+  try {
+    const stat = await fs.stat(await assertAllowed(filePath))
+    return { exists: true, mtimeMs: stat.mtimeMs }
+  } catch {
+    return { exists: false, mtimeMs: 0 }
+  }
+})
 ipcMain.handle('document:open-relative', (_event, currentFile, href) => resolveRelativeDocument(currentFile, href))
 ipcMain.handle('shell:open-external', async (_event, href) => {
   const url = new URL(href)

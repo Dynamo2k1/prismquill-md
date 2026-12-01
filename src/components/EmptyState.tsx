@@ -1,4 +1,4 @@
-import { ArrowRight, Clock3, FileText, FolderOpen, Trash2 } from 'lucide-react'
+import { ArrowRight, Clock3, FileText, FolderOpen, Sparkles, Trash2 } from 'lucide-react'
 import { PrismLogo } from './PrismLogo'
 import type { RecentItem } from '../types'
 
@@ -6,6 +6,7 @@ type Props = {
   recent: RecentItem[]
   onOpenFile: () => void
   onOpenFolder: () => void
+  onOpenTour: () => void
   onOpenRecent: (item: RecentItem) => void
   onClearRecent: () => void
 }
@@ -21,7 +22,7 @@ export function timeAgo(timestamp: number, now = Date.now()) {
   return 'just now'
 }
 
-export function EmptyState({ recent, onOpenFile, onOpenFolder, onOpenRecent, onClearRecent }: Props) {
+export function EmptyState({ recent, onOpenFile, onOpenFolder, onOpenTour, onOpenRecent, onClearRecent }: Props) {
   return (
     <main className="welcome">
       <div className="welcome-content">
@@ -40,6 +41,9 @@ export function EmptyState({ recent, onOpenFile, onOpenFolder, onOpenRecent, onC
             <kbd>Ctrl O</kbd>
           </button>
         </div>
+        <button className="tour-link" onClick={onOpenTour}>
+          <Sparkles size={14} /> New here? Take the feature tour — diagrams, math, callouts and more
+        </button>
 
         {recent.length > 0 && (
           <section className="recent-section">

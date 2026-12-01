@@ -1,0 +1,133 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { CaseSensitive, ChevronRight, FileText, Regex, WholeWord, X } from 'lucide-react'
+import { errorMessage } from '../lib/errors'
+import type { SearchResponse, SearchResult } from '../types'
+
+type Props = {
+  /** Bumped by Ctrl+Shift+F so the input regains focus even when the panel is already open. */
+  focusKey: number
+  /** Changes whenever the library or saved files change, so results refresh. */
+  refreshKey: string
+  onOpenResult: (result: SearchResult) => void
+}
+
+type Options = { caseSensitive: boolean; wholeWord: boolean; regex: boolean }
+
+function Snippet({ result }: { result: SearchResult }) {
+  const before = result.text.slice(0, result.matchStart)
+  const match = result.text.slice(result.matchStart, result.matchStart + result.matchLength)
+  const after = result.text.slice(result.matchStart + result.matchLength)
+  return <span className="search-snippet">{before.trimStart()}<mark>{match}</mark>{after}</span>
+}
+
+export function SearchPanel({ focusKey, refreshKey, onOpenResult }: Props) {
+  const [query, setQuery] = useState('')
+  const [options, setOptions] = useState<Options>({ caseSensitive: false, wholeWord: false, regex: false })
+  const [response, setResponse] = useState<SearchResponse | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const input = useRef<HTMLInputElement>(null)
+
+  useEffect(() => { input.current?.focus(); input.current?.select() }, [focusKey])
+
+  useEffect(() => {
+    if (!query.trim()) {
+      setResponse(null)
+      setError(null)
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      setBusy(true)
+      try {
+        const next = await window.prismquill.searchLibrary({ query, ...options })
+        if (!cancelled) { setResponse(next); setError(null) }
+      } catch (caught) {
+        if (!cancelled) { setResponse(null); setError(errorMessage(caught, 'Search failed.')) }
+      } finally {
+        if (!cancelled) setBusy(false)
+      }
+    }, 180)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [query, options, refreshKey])
+
+  const groups = useMemo(() => {
+    const map = new Map<string, SearchResult[]>()
+    for (const result of response?.results ?? []) {
+      const list = map.get(result.path) ?? []
+      list.push(result)
+      map.set(result.path, list)
+    }
+    return [...map.entries()]
+  }, [response])
+
+  function toggle(option: keyof Options) {
+    setOptions((current) => ({ ...current, [option]: !current[option] }))
+  }
+
+  return (
+    <div className="search-panel">
+      <div className="search-box">
+        <input
+          ref={input}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Escape') setQuery('') }}
+          placeholder="Search in all files"
+          aria-label="Search text in all files"
+          spellCheck={false}
+        />
+        {query && <button className="search-clear" onClick={() => setQuery('')} aria-label="Clear search"><X size={13} /></button>}
+        <div className="search-options">
+          <button className={options.caseSensitive ? 'on' : ''} onClick={() => toggle('caseSensitive')} title="Match case" aria-pressed={options.caseSensitive}><CaseSensitive size={15} /></button>
+          <button className={options.wholeWord ? 'on' : ''} onClick={() => toggle('wholeWord')} title="Match whole word" aria-pressed={options.wholeWord} disabled={options.regex}><WholeWord size={15} /></button>
+          <button className={options.regex ? 'on' : ''} onClick={() => toggle('regex')} title="Use regular expression" aria-pressed={options.regex}><Regex size={15} /></button>
+        </div>
+      </div>
+      <div className="search-summary" aria-live="polite">
+        {error ? <span className="search-error">{error}</span>
+          : busy && !response ? 'Searching…'
+          : response ? `${response.results.length.toLocaleString()}${response.truncated ? '+' : ''} result${response.results.length === 1 ? '' : 's'} in ${response.fileCount} file${response.fileCount === 1 ? '' : 's'}`
+          : 'Search the text of every Markdown file in the library.'}
+      </div>
+      <div className="search-results" role="tree" aria-label="Search results">
+        {groups.map(([path, results]) => {
+          const open = !collapsed.has(path)
+          const first = results[0]
+          return (
+            <div key={path} role="group">
+              <div
+                className="search-file"
+                role="treeitem"
+                aria-expanded={open}
+                tabIndex={0}
+                title={path}
+                onClick={() => setCollapsed((current) => { const next = new Set(current); if (open) next.add(path); else next.delete(path); return next })}
+              >
+                <ChevronRight size={13} className={`chevron ${open ? 'open' : ''}`} />
+                <FileText size={14} className="tree-icon" />
+                <span className="search-file-name">{first.name}</span>
+                <span className="search-file-path">{first.rootName}{first.relativePath !== first.name ? ` / ${first.relativePath.slice(0, -first.name.length - 1)}` : ''}</span>
+                <span className="count-badge">{results.length}</span>
+              </div>
+              {open && results.map((result) => (
+                <div
+                  key={`${result.line}:${result.column}`}
+                  className="search-hit"
+                  role="treeitem"
+                  tabIndex={0}
+                  onClick={() => onOpenResult(result)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') onOpenResult(result) }}
+                >
+                  <span className="search-line">{result.line}</span>
+                  <Snippet result={result} />
+                </div>
+              ))}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}

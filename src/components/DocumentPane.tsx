@@ -1,30 +1,66 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import type { CursorPosition, Heading, Tab, ViewMode } from '../types'
-import { renderMarkdown } from '../lib/markdown'
+import { renderMarkdown, toggleTaskAtLine } from '../lib/markdown'
+import { renderMermaidBlocks } from '../lib/mermaid'
 import { Editor, type EditorHandle } from './Editor'
+import { FormatBar } from './FormatBar'
 
 export type PreviewHandle = {
   scrollToId: (id: string, smooth?: boolean) => void
-  scrollToFraction: (fraction: number) => void
+  /** Scrolls so the given (fractional, 1-based) source line sits at the top of the preview. */
+  scrollToLine: (line: number, smooth?: boolean) => void
+  /** The rendered article, for exporting. */
+  getHtml: () => string
 }
 
 type PreviewProps = {
   tab: Tab
+  dark: boolean
   onNavigate: (href: string) => void
   onHeadings: (headings: Heading[]) => void
   onActiveHeading: (index: number) => void
+  onToggleTask: (line: number) => void
+  onScrollLine?: (line: number) => void
+  onCopied: (text: string) => void
 }
 
-const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, onNavigate, onHeadings, onActiveHeading }, ref) {
+type Anchor = { line: number; top: number }
+
+function headingText(element: HTMLElement) {
+  const clone = element.cloneNode(true) as HTMLElement
+  clone.querySelectorAll('.heading-anchor').forEach((anchor) => anchor.remove())
+  return clone.textContent?.trim() ?? ''
+}
+
+const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, dark, onNavigate, onHeadings, onActiveHeading, onToggleTask, onScrollLine, onCopied }, ref) {
   const pane = useRef<HTMLElement>(null)
   const article = useRef<HTMLElement>(null)
   const headingElements = useRef<HTMLElement[]>([])
+  const anchors = useRef<Anchor[] | null>(null)
   // The heading chosen from the outline stays highlighted until the user scrolls by hand,
   // even when the document is too short to bring it to the top.
   const pinnedHeading = useRef<string | null>(null)
   const [copied, setCopied] = useState(false)
   const html = useMemo(() => renderMarkdown(tab.draft, tab.path), [tab.draft, tab.path])
+
+  /** Source-line anchors with their offsets inside the scroller, measured lazily and dropped on layout change. */
+  function lineAnchors(): Anchor[] {
+    if (anchors.current) return anchors.current
+    const scroller = pane.current
+    if (!scroller || !article.current) return []
+    const base = scroller.getBoundingClientRect().top - scroller.scrollTop
+    const list: Anchor[] = [{ line: 1, top: 0 }]
+    for (const element of article.current.querySelectorAll<HTMLElement>('[data-line]')) {
+      const line = Number(element.dataset.line)
+      const top = element.getBoundingClientRect().top - base
+      const last = list[list.length - 1]
+      if (!Number.isFinite(line) || line <= last.line || top < last.top) continue
+      list.push({ line, top })
+    }
+    anchors.current = list
+    return list
+  }
 
   function updateActive() {
     const scroller = pane.current
@@ -43,13 +79,31 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
   }
 
   useEffect(() => {
+    anchors.current = null
     const elements = Array.from(article.current?.querySelectorAll<HTMLElement>('h1[id], h2[id], h3[id], h4[id]') ?? [])
     headingElements.current = elements
-    onHeadings(elements.map((element) => ({ level: Number(element.tagName[1]), text: element.textContent ?? '', id: element.id })))
+    onHeadings(elements.map((element) => ({ level: Number(element.tagName[1]), text: headingText(element), id: element.id })))
     updateActive()
     // Callbacks are stable setters from the parent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html])
+
+  useEffect(() => {
+    const root = article.current
+    if (!root) return
+    let cancelled = false
+    void renderMermaidBlocks(root, dark, () => cancelled).then(() => { anchors.current = null })
+    return () => { cancelled = true }
+  }, [html, dark])
+
+  useEffect(() => {
+    const root = article.current
+    if (!root) return
+    // Images and diagrams change the layout after the first paint; re-measure lazily.
+    const observer = new ResizeObserver(() => { anchors.current = null })
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     pinnedHeading.current = null
@@ -62,12 +116,41 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
       pinnedHeading.current = target ? id : null
       target?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
     },
-    scrollToFraction(fraction) {
+    scrollToLine(line, smooth = false) {
       const scroller = pane.current
       if (!scroller) return
-      scroller.scrollTop = fraction * (scroller.scrollHeight - scroller.clientHeight)
+      const list = lineAnchors()
+      let index = 0
+      while (index + 1 < list.length && list[index + 1].line <= line) index += 1
+      const current = list[index]
+      const next = list[index + 1]
+      const end = next ?? { line: current.line + 1, top: scroller.scrollHeight }
+      const fraction = end.line > current.line ? Math.min(1, (line - current.line) / (end.line - current.line)) : 0
+      const top = current.top + fraction * (end.top - current.top) - 16
+      scroller.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' })
     },
+    getHtml() {
+      return article.current?.innerHTML ?? ''
+    },
+    // lineAnchors only reads refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [])
+
+  function reportLine() {
+    const scroller = pane.current
+    if (!scroller || !onScrollLine) return
+    const list = lineAnchors()
+    const position = scroller.scrollTop + 16
+    let index = 0
+    while (index + 1 < list.length && list[index + 1].top <= position) index += 1
+    const current = list[index]
+    const next = list[index + 1]
+    if (!next || next.top <= current.top) {
+      onScrollLine(current.line)
+      return
+    }
+    onScrollLine(current.line + ((position - current.top) / (next.top - current.top)) * (next.line - current.line))
+  }
 
   async function handleClick(event: React.MouseEvent<HTMLElement>) {
     const target = event.target as HTMLElement
@@ -80,9 +163,20 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
       setTimeout(() => { copyButton.textContent = 'Copy'; copyButton.classList.remove('copied') }, 1200)
       return
     }
+    if (target instanceof HTMLInputElement && target.classList.contains('task-list-item-checkbox')) {
+      event.preventDefault()
+      const line = Number(target.closest<HTMLElement>('[data-line]')?.dataset.line)
+      if (Number.isFinite(line)) onToggleTask(line)
+      return
+    }
     const anchor = target.closest<HTMLAnchorElement>('a[href]')
     if (!anchor) return
     event.preventDefault()
+    if (anchor.classList.contains('heading-anchor')) {
+      const href = anchor.getAttribute('href') ?? ''
+      await navigator.clipboard.writeText(href)
+      onCopied(`Copied link ${href}`)
+    }
     onNavigate(anchor.getAttribute('href') ?? '')
   }
 
@@ -91,7 +185,7 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
       className="preview-pane"
       aria-label="Rendered Markdown preview"
       ref={pane}
-      onScroll={updateActive}
+      onScroll={() => { updateActive(); reportLine() }}
       onWheel={() => { pinnedHeading.current = null }}
       onPointerDown={() => { pinnedHeading.current = null }}
       onKeyDown={() => { pinnedHeading.current = null }}
@@ -111,30 +205,70 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
 type Props = {
   tab: Tab
   mode: ViewMode
+  dark: boolean
   livePaths: string[]
-  editorRef: React.Ref<EditorHandle>
+  editorRef: React.RefObject<EditorHandle | null>
   previewRef: React.RefObject<PreviewHandle | null>
   onChange: (path: string, content: string) => void
   onCursor: (position: CursorPosition) => void
   onNavigate: (href: string) => void
   onHeadings: (headings: Heading[]) => void
   onActiveHeading: (index: number) => void
+  onSaveImage: (data: Uint8Array, extension: string) => Promise<string | null>
+  onCopied: (text: string) => void
 }
 
-export function DocumentPane({ tab, mode, livePaths, editorRef, previewRef, onChange, onCursor, onNavigate, onHeadings, onActiveHeading }: Props) {
+/** How long a pane ignores its own scroll events after being scrolled by the other pane. */
+const SYNC_QUIET_MS = 120
+
+export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef, onChange, onCursor, onNavigate, onHeadings, onActiveHeading, onSaveImage, onCopied }: Props) {
+  const quietUntil = useRef({ editor: 0, preview: 0 })
+  const split = mode === 'split'
+
+  function fromEditor(line: number) {
+    if (!split || performance.now() < quietUntil.current.editor) return
+    quietUntil.current.preview = performance.now() + SYNC_QUIET_MS
+    previewRef.current?.scrollToLine(line)
+  }
+
+  function fromPreview(line: number) {
+    if (!split || performance.now() < quietUntil.current.preview) return
+    quietUntil.current.editor = performance.now() + SYNC_QUIET_MS
+    editorRef.current?.scrollToLine(line)
+  }
+
   return (
     <div className={`document-area ${mode}`}>
       {/* The editor stays mounted in preview mode so per-tab undo history survives mode switches. */}
-      <Editor
-        ref={editorRef}
-        path={tab.path}
-        value={tab.draft}
-        livePaths={livePaths}
-        onChange={onChange}
-        onCursor={onCursor}
-        onScrollFraction={mode === 'split' ? (fraction) => previewRef.current?.scrollToFraction(fraction) : undefined}
-      />
-      {mode !== 'edit' && <Preview ref={previewRef} tab={tab} onNavigate={onNavigate} onHeadings={onHeadings} onActiveHeading={onActiveHeading} />}
+      <div className="editor-column">
+        {mode !== 'preview' && <FormatBar onFormat={(command) => editorRef.current?.format(command)} />}
+        <Editor
+          ref={editorRef}
+          path={tab.path}
+          value={tab.draft}
+          livePaths={livePaths}
+          onChange={onChange}
+          onCursor={onCursor}
+          onScrollLine={fromEditor}
+          onSaveImage={onSaveImage}
+        />
+      </div>
+      {mode !== 'edit' && (
+        <Preview
+          ref={previewRef}
+          tab={tab}
+          dark={dark}
+          onNavigate={onNavigate}
+          onHeadings={onHeadings}
+          onActiveHeading={onActiveHeading}
+          onScrollLine={fromPreview}
+          onCopied={onCopied}
+          onToggleTask={(line) => {
+            const next = toggleTaskAtLine(tab.draft, line)
+            if (next !== null) onChange(tab.path, next)
+          }}
+        />
+      )}
     </div>
   )
 }

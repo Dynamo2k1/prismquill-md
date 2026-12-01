@@ -8,7 +8,7 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 
 ## Features
 
-- Keep multiple Markdown files and folders open together; they stay in the explorer until you close them
+- Keep multiple Markdown files and folders open together; single files you no longer have open are pruned automatically once the library holds 50 entries
 - Restore the open files, folders, and tabs on the next launch
 - Switch documents with tabs; each tab keeps its own unsaved edits and undo history
 - Browse in a single-click *preview tab* that is replaced as you move on; double-click or edit to keep it
@@ -17,6 +17,19 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 - Edit in CodeMirror with Markdown highlighting, search and replace, and per-line cursor status
 - Switch between **Preview**, **Split**, and **Edit** modes
 - Render tables, task lists, headings, blockquotes, images, and fenced code
+- Render **Mermaid diagrams**, **KaTeX math** (`$inline$`, `$$block$$`, and fenced `math`), GitHub **callouts** (`> [!NOTE]`, `[!TIP]`, `[!WARNING]`, …), footnotes, `:emoji:` shortcodes, and YAML front matter as a metadata card
+- Tick task checkboxes in the preview to update the Markdown source
+- Keep the editor and preview aligned line by line in **Split** mode, in both scroll directions
+- **Search the text of every file** in the library (`Ctrl + Shift + F`), with match case, whole word, and regular expressions
+- Create, rename, and delete files and folders from the explorer's right-click menu (deleting moves to the system trash)
+- **Reload open files automatically** when they change on disk; a banner asks before replacing unsaved edits
+- Turn on **autosave** from the status bar
+- Format with shortcuts or the format bar (bold, italic, links, headings, lists, tasks, code, tables); lists continue on Enter
+- Paste a URL over selected text to make a link; paste or drop an image to save it into an `assets/` folder next to the document
+- **Export** any document as a standalone HTML file or a paginated PDF, with diagrams, math, and images embedded
+- Run any action from the **command palette** (`Ctrl + Shift + P`); type `:` in Quick Open to go to a line
+- Write without distractions in **focus mode** (`Ctrl + Shift + Enter`), and adjust the reading text size
+- Take the built-in feature tour from the welcome screen or the command palette
 - Highlight common programming languages and copy individual code blocks
 - Follow relative links between documents inside the open folders
 - Load relative local images through a restricted app protocol
@@ -92,13 +105,21 @@ npm run dev
 | --- | --- |
 | Open Markdown file | `Ctrl/Cmd + O` |
 | Open folder | `Ctrl/Cmd + Shift + O` |
-| Quick Open | `Ctrl/Cmd + P` |
+| Quick Open / Command palette | `Ctrl/Cmd + P` / `Ctrl/Cmd + Shift + P` |
+| Search in all files | `Ctrl/Cmd + Shift + F` |
+| New Markdown file | `Ctrl/Cmd + N` |
 | Save / Save all | `Ctrl/Cmd + S` / `Ctrl/Cmd + Alt + S` |
 | Close tab / Reopen closed tab | `Ctrl/Cmd + W` / `Ctrl/Cmd + Shift + T` |
 | Next / previous tab | `Ctrl + Tab` / `Ctrl + Shift + Tab` |
-| Toggle sidebar | `Ctrl/Cmd + B` |
+| Toggle sidebar | `Ctrl/Cmd + \` (or `Ctrl/Cmd + B` outside the editor) |
 | Toggle outline | `Ctrl/Cmd + Shift + L` |
 | Toggle edit/preview | `Ctrl/Cmd + E` |
+| Focus mode | `Ctrl/Cmd + Shift + Enter` (`Esc` to leave) |
+| All shortcuts | `Ctrl/Cmd + /` |
+| Bold / italic / link | `Ctrl/Cmd + B` / `Ctrl/Cmd + I` / `Ctrl/Cmd + K` (in the editor) |
+| Strikethrough / inline code | `Ctrl/Cmd + Shift + X` / ``Ctrl/Cmd + ` `` |
+| Heading 1–6 | `Ctrl/Cmd + 1` … `Ctrl/Cmd + 6` |
+| Numbered / bulleted / task list | `Ctrl/Cmd + Shift + 7` / `8` / `9` |
 | Find / replace in the editor | `Ctrl/Cmd + F` / `Ctrl/Cmd + H` |
 | Refresh library | `F5` |
 
@@ -152,16 +173,18 @@ Markdown can come from untrusted sources, so PrismQuill treats it as data:
 - Document reads, writes, relative links, and local images are confined to the files and folders you opened, after canonical-path checks.
 - Only `http`, `https`, and `mailto` links may open outside the application.
 - Saves compare modification times and ask before overwriting an externally changed file.
+- Mermaid runs with `securityLevel: 'strict'`; exported HTML carries a Content-Security-Policy that blocks scripts.
+- Creating, renaming, deleting, and pasting images are limited to the open folders, and deletion uses the system trash.
 
 See [SECURITY.md](SECURITY.md) for reporting guidance and the practical trust boundary.
 
 ## Project structure
 
 ```text
-electron/          Main process and isolated preload bridge
+electron/          Main process, isolated preload bridge, and the feature tour
 src/components/    React interface components
 src/hooks/         Library and tab state
-src/lib/           Markdown rendering, tree, fuzzy search, and outline utilities
+src/lib/           Markdown rendering, Mermaid, export, editor commands, tree, fuzzy search, and outline utilities
 src/styles.css     Application and Markdown presentation
 build-resources/   Application icon source and generated PNG
 bin/               Portable launcher for this checkout

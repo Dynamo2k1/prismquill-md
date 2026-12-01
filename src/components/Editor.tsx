@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { defaultKeymap, history, historyKeymap, indentLess } from '@codemirror/commands'
-import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
@@ -8,9 +8,13 @@ import { Annotation, EditorSelection, EditorState, type Extension } from '@codem
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import type { CursorPosition } from '../types'
+import { linkPaste, runFormat, type FormatCommand } from '../lib/editorCommands'
 
 export type EditorHandle = {
   goToLine: (line: number) => void
+  /** Scrolls so the given (fractional, 1-based) source line sits at the top, without moving the cursor. */
+  scrollToLine: (line: number) => void
+  format: (command: FormatCommand) => void
   focus: () => void
 }
 
@@ -20,7 +24,27 @@ type Props = {
   livePaths: string[]
   onChange: (path: string, value: string) => void
   onCursor: (position: CursorPosition) => void
-  onScrollFraction?: (fraction: number) => void
+  /** Reports the fractional 1-based source line at the top of the viewport while scrolling. */
+  onScrollLine?: (line: number) => void
+  /** Saves pasted or dropped image bytes next to the document and returns the Markdown-relative path. */
+  onSaveImage?: (data: Uint8Array, extension: string) => Promise<string | null>
+}
+
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/svg+xml': '.svg', 'image/avif': '.avif',
+}
+
+function imageFiles(list: FileList | null | undefined) {
+  return Array.from(list ?? []).filter((file) => IMAGE_EXTENSIONS[file.type])
+}
+
+function topLine(view: EditorView) {
+  const scroller = view.scrollDOM
+  const height = scroller.getBoundingClientRect().top - view.documentTop
+  if (height <= 0) return 1
+  const block = view.lineBlockAtHeight(height)
+  const line = view.state.doc.lineAt(block.from).number
+  return line + (block.height > 0 ? Math.min(1, Math.max(0, (height - block.top) / block.height)) : 0)
 }
 
 const externalSync = Annotation.define<boolean>()
@@ -85,14 +109,32 @@ function cursorOf(state: EditorState): CursorPosition {
   return { line: line.number, column: head - line.from + 1 }
 }
 
-export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, value, livePaths, onChange, onCursor, onScrollFraction }, ref) {
+export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, value, livePaths, onChange, onCursor, onScrollLine, onSaveImage }, ref) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const states = useRef(new Map<string, { state: EditorState; scrollTop: number }>())
   const currentPath = useRef(path)
   const lastEmitted = useRef(value)
-  const callbacks = useRef({ onChange, onCursor, onScrollFraction })
-  callbacks.current = { onChange, onCursor, onScrollFraction }
+  const callbacks = useRef({ onChange, onCursor, onScrollLine, onSaveImage })
+  callbacks.current = { onChange, onCursor, onScrollLine, onSaveImage }
+
+  async function insertImages(editor: EditorView, files: File[], at?: number) {
+    const save = callbacks.current.onSaveImage
+    if (!save) return
+    const links: string[] = []
+    for (const file of files) {
+      const relative = await save(new Uint8Array(await file.arrayBuffer()), IMAGE_EXTENSIONS[file.type])
+      if (relative) links.push(`![${file.name.replace(/\.[^.]+$/, '').replace(/[[\]]/g, '') || 'image'}](${encodeURI(relative)})`)
+    }
+    if (links.length === 0) return
+    const position = at ?? editor.state.selection.main.from
+    const insert = links.join('\n')
+    editor.dispatch({
+      changes: { from: position, to: at === undefined ? editor.state.selection.main.to : position, insert },
+      selection: EditorSelection.cursor(position + insert.length),
+      userEvent: 'input.paste',
+    })
+  }
 
   function createState(doc: string) {
     const extensions: Extension[] = [
@@ -109,7 +151,41 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
       syntaxHighlighting(prismHighlight),
       prismTheme,
       placeholder('Start writing Markdown…'),
+      EditorView.domEventHandlers({
+        paste(event, editor) {
+          const images = imageFiles(event.clipboardData?.files)
+          if (images.length > 0 && callbacks.current.onSaveImage) {
+            event.preventDefault()
+            void insertImages(editor, images)
+            return true
+          }
+          const text = event.clipboardData?.getData('text/plain') ?? ''
+          const spec = linkPaste(editor.state, text)
+          if (!spec) return false
+          event.preventDefault()
+          editor.dispatch(editor.state.update(spec, { userEvent: 'input.paste' }))
+          return true
+        },
+        drop(event, editor) {
+          const images = imageFiles(event.dataTransfer?.files)
+          if (images.length === 0 || !callbacks.current.onSaveImage) return false
+          event.preventDefault()
+          const at = editor.posAtCoords({ x: event.clientX, y: event.clientY }) ?? editor.state.selection.main.from
+          void insertImages(editor, images, at)
+          return true
+        },
+      }),
       keymap.of([
+        { key: 'Mod-b', run: (editor) => runFormat(editor, 'bold') },
+        { key: 'Mod-i', run: (editor) => runFormat(editor, 'italic') },
+        { key: 'Mod-k', run: (editor) => runFormat(editor, 'link') },
+        { key: 'Mod-Shift-x', run: (editor) => runFormat(editor, 'strike') },
+        { key: 'Mod-`', run: (editor) => runFormat(editor, 'code') },
+        { key: 'Mod-Shift-7', run: (editor) => runFormat(editor, 'number-list') },
+        { key: 'Mod-Shift-8', run: (editor) => runFormat(editor, 'bullet-list') },
+        { key: 'Mod-Shift-9', run: (editor) => runFormat(editor, 'task-list') },
+        ...[1, 2, 3, 4, 5, 6].map((level) => ({ key: `Mod-${level}`, run: (editor: EditorView) => runFormat(editor, `heading-${level}` as FormatCommand) })),
+        ...markdownKeymap,
         { key: 'Tab', run: insertSpaces },
         { key: 'Shift-Tab', run: indentLess },
         ...defaultKeymap,
@@ -134,10 +210,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
     view.current = editor
     callbacks.current.onCursor(cursorOf(editor.state))
     const scroller = editor.scrollDOM
-    const onScroll = () => {
-      const range = scroller.scrollHeight - scroller.clientHeight
-      callbacks.current.onScrollFraction?.(range > 0 ? scroller.scrollTop / range : 0)
-    }
+    const onScroll = () => callbacks.current.onScrollLine?.(topLine(editor))
     scroller.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       scroller.removeEventListener('scroll', onScroll)
@@ -187,6 +260,19 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
         effects: EditorView.scrollIntoView(target.from, { y: 'start', yMargin: 24 }),
       })
       editor.focus()
+    },
+    scrollToLine(line: number) {
+      const editor = view.current
+      if (!editor) return
+      const lines = editor.state.doc.lines
+      const whole = Math.min(Math.max(Math.floor(line), 1), lines)
+      const block = editor.lineBlockAt(editor.state.doc.line(whole).from)
+      const scroller = editor.scrollDOM
+      const offset = editor.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop
+      scroller.scrollTop = offset + block.top + (line - whole) * block.height
+    },
+    format(command: FormatCommand) {
+      if (view.current) runFormat(view.current, command)
     },
     focus() {
       view.current?.focus()

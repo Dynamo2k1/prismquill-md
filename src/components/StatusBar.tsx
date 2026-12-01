@@ -1,4 +1,4 @@
-import { Circle } from 'lucide-react'
+import { Circle, Zap } from 'lucide-react'
 import type { CursorPosition, Tab, ViewMode } from '../types'
 
 type Props = {
@@ -7,11 +7,13 @@ type Props = {
   dirty: boolean
   mode: ViewMode
   cursor: CursorPosition | null
+  autosave: boolean
+  onToggleAutosave: () => void
 }
 
 const MODE_LABEL: Record<ViewMode, string> = { preview: 'Preview', split: 'Split', edit: 'Edit' }
 
-export function StatusBar({ tab, rootName, dirty, mode, cursor }: Props) {
+export function StatusBar({ tab, rootName, dirty, mode, cursor, autosave, onToggleAutosave }: Props) {
   const content = tab.draft
   const lines = content.split('\n').length
   const words = content.trim() ? content.trim().split(/\s+/).length : 0
@@ -23,6 +25,9 @@ export function StatusBar({ tab, rootName, dirty, mode, cursor }: Props) {
         <span className="status-path" title={tab.path}>{rootName && rootName !== tab.name ? `${rootName} / ` : ''}{tab.relativePath}</span>
       </div>
       <div className="status-group">
+        <button className={`status-toggle ${autosave ? 'on' : ''}`} onClick={onToggleAutosave} title={autosave ? 'Autosave is on — click to turn it off' : 'Autosave is off — click to turn it on'}>
+          <Zap size={11} /> Autosave {autosave ? 'on' : 'off'}
+        </button>
         {mode !== 'preview' && cursor && <span className="numeric">Ln {cursor.line}, Col {cursor.column}</span>}
         <span className="numeric">{words.toLocaleString()} words</span>
         <span className="numeric">{lines.toLocaleString()} lines</span>

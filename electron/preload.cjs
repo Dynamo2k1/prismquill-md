@@ -18,6 +18,21 @@ contextBridge.exposeInMainWorld('prismquill', {
   saveDocument: (request) => ipcRenderer.invoke('document:save', request),
   openRelative: (currentFile, href) => ipcRenderer.invoke('document:open-relative', currentFile, href),
   openExternal: (href) => ipcRenderer.invoke('shell:open-external', href),
+  openTour: () => ipcRenderer.invoke('tour:open'),
+  exportDocument: (request) => ipcRenderer.invoke('document:export', request),
+  saveAsset: (currentFile, bytes, extension) => ipcRenderer.invoke('asset:save', currentFile, bytes, extension),
+  statDocument: (filePath) => ipcRenderer.invoke('document:stat', filePath),
+  searchLibrary: (request) => ipcRenderer.invoke('library:search', request),
+  createFile: (parentPath, name) => ipcRenderer.invoke('file:create', parentPath, name),
+  createFolder: (parentPath, name) => ipcRenderer.invoke('folder:create', parentPath, name),
+  renameEntry: (targetPath, name) => ipcRenderer.invoke('file:rename', targetPath, name),
+  deleteEntry: (targetPath) => ipcRenderer.invoke('file:delete', targetPath),
+  revealEntry: (targetPath) => ipcRenderer.invoke('file:reveal', targetPath),
+  onLibraryChanged: (callback) => {
+    const handler = (_event, change) => callback(change)
+    ipcRenderer.on('library:changed', handler)
+    return () => ipcRenderer.removeListener('library:changed', handler)
+  },
   onMenuAction: (callback) => {
     const handler = (_event, action) => callback(action)
     ipcRenderer.on('menu:action', handler)

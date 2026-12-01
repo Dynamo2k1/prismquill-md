@@ -59,13 +59,18 @@
       "syncDesktopName": true,
       "artifactName": "PrismQuill-MD-${version}-${arch}.${ext}",
       "maintainer": "Rana Uzair Ahmad <dynamo89247@gmail.com>",
-      "mimeTypes": ["text/markdown", "text/x-markdown"]
+      "mimeTypes": [
+        "text/markdown",
+        "text/x-markdown"
+      ]
     },
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build-resources/icon.png",
@@ -82,7 +87,10 @@
     },
     "fileAssociations": [
       {
-        "ext": ["md", "markdown"],
+        "ext": [
+          "md",
+          "markdown"
+        ],
         "name": "Markdown Document",
         "role": "Editor"
       }
@@ -99,18 +107,25 @@
     "@fontsource-variable/inter": "5.3.0",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "@lezer/highlight": "1.2.5",
+    "@vscode/markdown-it-katex": "1.1.2",
     "dompurify": "3.4.15",
     "highlight.js": "11.12.0",
+    "katex": "0.19.1",
     "lucide-react": "1.45.0",
     "markdown-it": "15.0.2",
     "markdown-it-anchor": "10.0.0",
+    "markdown-it-emoji": "3.1.0",
+    "markdown-it-footnote": "4.0.0",
     "markdown-it-task-lists": "2.1.1",
+    "mermaid": "12.4.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
     "@testing-library/react": "16.3.3",
     "@types/markdown-it": "14.2.0",
+    "@types/markdown-it-emoji": "3.0.1",
+    "@types/markdown-it-footnote": "3.0.4",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.1",

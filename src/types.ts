@@ -53,6 +53,8 @@ export type MarkdownDocument = {
 export type Tab = MarkdownDocument & {
   draft: string
   preview: boolean
+  /** Set when the file changed (or was removed) on disk while this tab had unsaved edits. */
+  external?: 'changed' | 'deleted'
 }
 
 export type RecentItem = {
@@ -101,6 +103,56 @@ export type MenuAction =
   | 'toggle-sidebar'
   | 'toggle-outline'
   | 'toggle-edit'
+  | 'toggle-focus'
+  | 'new-file'
+  | 'export-html'
+  | 'export-pdf'
+  | 'search'
+  | 'command-palette'
+  | 'shortcuts'
+
+export type ExportRequest = {
+  path: string
+  html: string
+  css: string
+  format: 'html' | 'pdf'
+}
+
+export type SearchRequest = {
+  query: string
+  caseSensitive?: boolean
+  wholeWord?: boolean
+  regex?: boolean
+}
+
+export type SearchResult = {
+  path: string
+  name: string
+  relativePath: string
+  rootName: string
+  line: number
+  column: number
+  text: string
+  matchStart: number
+  matchLength: number
+}
+
+export type SearchResponse = {
+  results: SearchResult[]
+  truncated: boolean
+  fileCount: number
+}
+
+export type EntryResult = {
+  library: Library
+  path: string
+}
+
+export type LibraryChange = {
+  /** The rescanned library when files were added or removed; null when only contents changed. */
+  library: Library | null
+  changedPaths: string[]
+}
 
 export type PrismQuillApi = {
   platform: string
@@ -120,6 +172,17 @@ export type PrismQuillApi = {
   saveDocument: (request: SaveRequest) => Promise<SaveResult>
   openRelative: (currentFile: string, href: string) => Promise<MarkdownDocument>
   openExternal: (href: string) => Promise<void>
+  openTour: () => Promise<OpenResult>
+  exportDocument: (request: ExportRequest) => Promise<{ path: string } | null>
+  saveAsset: (currentFile: string, bytes: Uint8Array, extension: string) => Promise<string>
+  statDocument: (filePath: string) => Promise<{ exists: boolean; mtimeMs: number }>
+  searchLibrary: (request: SearchRequest) => Promise<SearchResponse>
+  createFile: (parentPath: string, name: string) => Promise<EntryResult>
+  createFolder: (parentPath: string, name: string) => Promise<EntryResult>
+  renameEntry: (targetPath: string, name: string) => Promise<EntryResult>
+  deleteEntry: (targetPath: string) => Promise<EntryResult>
+  revealEntry: (targetPath: string) => Promise<void>
+  onLibraryChanged: (callback: (change: LibraryChange) => void) => () => void
   onMenuAction: (callback: (action: MenuAction) => void) => () => void
   onOpenRequest: (callback: (targetPath: string) => void) => () => void
 }

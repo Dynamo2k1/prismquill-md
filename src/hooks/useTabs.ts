@@ -125,7 +125,7 @@ export function useTabs(notify: Notify) {
         }
         result = await window.prismquill.saveDocument({ path: tab.path, content, expectedMtimeMs: result.mtimeMs, force: true })
       }
-      setTabs((current) => current.map((candidate) => candidate.path === tab.path ? { ...candidate, content, mtimeMs: result.mtimeMs } : candidate))
+      setTabs((current) => current.map((candidate) => candidate.path === tab.path ? { ...candidate, content, mtimeMs: result.mtimeMs, external: undefined } : candidate))
       return true
     } catch (error) {
       notify('error', errorMessage(error, 'Could not save document.'))
@@ -135,16 +135,86 @@ export function useTabs(notify: Notify) {
     }
   }, [notify])
 
+  /** Brings open tabs up to date after files changed on disk; tabs with unsaved edits are flagged instead. */
+  const syncExternal = useCallback(async (paths: string[]) => {
+    const changed = new Set(paths)
+    for (const tab of tabsRef.current.filter((candidate) => changed.has(candidate.path))) {
+      const stat = await window.prismquill.statDocument(tab.path).catch(() => ({ exists: false, mtimeMs: 0 }))
+      if (!stat.exists) {
+        setTabs((current) => current.map((candidate) => candidate.path === tab.path ? { ...candidate, external: 'deleted' } : candidate))
+        continue
+      }
+      if (Math.abs(stat.mtimeMs - tab.mtimeMs) <= 1) continue
+      const latest = tabsRef.current.find((candidate) => candidate.path === tab.path)
+      if (!latest) continue
+      if (isDirty(latest)) {
+        setTabs((current) => current.map((candidate) => candidate.path === tab.path ? { ...candidate, external: 'changed' } : candidate))
+        continue
+      }
+      try {
+        const document = await window.prismquill.readDocument(tab.path)
+        setTabs((current) => current.map((candidate) => candidate.path === tab.path && !isDirty(candidate)
+          ? { ...candidate, ...document, draft: document.content, external: undefined }
+          : candidate))
+      } catch { /* The next change event retries. */ }
+    }
+  }, [])
+
+  /** Discards local edits and loads the version on disk. */
+  const reloadFromDisk = useCallback(async (path: string) => {
+    try {
+      const document = await window.prismquill.readDocument(path)
+      setTabs((current) => current.map((tab) => tab.path === path ? { ...tab, ...document, draft: document.content, external: undefined } : tab))
+    } catch (error) {
+      notify('error', errorMessage(error, 'Could not reload document.'))
+    }
+  }, [notify])
+
+  /** Keeps local edits; the next save overwrites the disk version without another prompt. */
+  const keepLocal = useCallback(async (path: string) => {
+    const stat = await window.prismquill.statDocument(path).catch(() => ({ exists: false, mtimeMs: 0 }))
+    setTabs((current) => current.map((tab) => tab.path === path
+      ? { ...tab, external: undefined, mtimeMs: stat.exists ? stat.mtimeMs : tab.mtimeMs, content: stat.exists ? tab.content : '' }
+      : tab))
+  }, [])
+
+  /** Follows a rename or move: every tab at or under oldPath is re-pointed at newPath, keeping drafts. */
+  const renamePath = useCallback(async (oldPath: string, newPath: string) => {
+    const separator = oldPath.includes('\\') ? '\\' : '/'
+    const remap = (path: string) => path === oldPath ? newPath : path.startsWith(oldPath + separator) ? newPath + path.slice(oldPath.length) : null
+    const updates = new Map<string, MarkdownDocument>()
+    for (const tab of tabsRef.current) {
+      const target = remap(tab.path)
+      if (!target) continue
+      try { updates.set(tab.path, await window.prismquill.readDocument(target)) } catch { /* Left as is. */ }
+    }
+    if (updates.size === 0) return
+    setTabs((current) => current.map((tab) => {
+      const document = updates.get(tab.path)
+      return document ? { ...tab, path: document.path, name: document.name, relativePath: document.relativePath, mtimeMs: document.mtimeMs } : tab
+    }))
+    recencyRef.current = recencyRef.current.map((path) => remap(path) ?? path)
+    closedRef.current = closedRef.current.map((path) => remap(path) ?? path)
+    if (activeRef.current && updates.has(activeRef.current)) setActivePath(updates.get(activeRef.current)!.path)
+  }, [])
+
+  /** Closes tabs for files that no longer exist, without asking. */
+  const dropPaths = useCallback((predicate: (path: string) => boolean) => {
+    const paths = new Set(tabsRef.current.filter((tab) => predicate(tab.path)).map((tab) => tab.path))
+    if (paths.size > 0) removeTabs(paths)
+  }, [removeTabs])
+
   const saveActive = useCallback(async () => {
     const tab = tabsRef.current.find((candidate) => candidate.path === activeRef.current)
     if (tab && isDirty(tab) && await save(tab.path)) notify('success', `${tab.name} saved`)
   }, [notify, save])
 
-  const saveAll = useCallback(async () => {
-    const dirty = tabsRef.current.filter(isDirty)
+  const saveAll = useCallback(async (quiet = false) => {
+    // Autosave skips tabs whose file changed on disk; the banner asks the user what to keep.
+    const dirty = tabsRef.current.filter((tab) => isDirty(tab) && !(quiet && tab.external))
     let saved = 0
     for (const tab of dirty) if (await save(tab.path)) saved += 1
-    if (saved > 0) notify('success', `${saved} document${saved === 1 ? '' : 's'} saved`)
+    if (saved > 0 && !quiet) notify('success', `${saved} document${saved === 1 ? '' : 's'} saved`)
   }, [notify, save])
 
   const restore = useCallback(async (session: SessionState) => {
@@ -186,5 +256,10 @@ export function useTabs(notify: Notify) {
     saveActive,
     saveAll,
     restore,
+    syncExternal,
+    reloadFromDisk,
+    keepLocal,
+    renamePath,
+    dropPaths,
   }
 }

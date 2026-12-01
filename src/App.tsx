@@ -1,21 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FileQuestion, Search } from 'lucide-react'
+import { Copy, FilePlus2, FileQuestion, FolderPlus, FolderSearch, Pencil, Search, Trash2, X } from 'lucide-react'
 import { DocumentPane, type PreviewHandle } from './components/DocumentPane'
 import type { EditorHandle } from './components/Editor'
 import { EmptyState } from './components/EmptyState'
 import { OutlinePanel } from './components/OutlinePanel'
-import { QuickOpen } from './components/QuickOpen'
-import { Sidebar } from './components/Sidebar'
+import { QuickOpen, type PaletteCommand } from './components/QuickOpen'
+import { Sidebar, type ExplorerTarget, type SidebarView } from './components/Sidebar'
 import { StatusBar } from './components/StatusBar'
 import { TabBar } from './components/TabBar'
 import { Toast, type ToastMessage } from './components/Toast'
 import { Toolbar } from './components/Toolbar'
+import { ContextMenu, type MenuItem } from './components/ContextMenu'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { ChangedBanner, InputDialog, ShortcutSheet, type ShortcutGroup } from './components/Dialogs'
 import { isDirty, useTabs } from './hooks/useTabs'
 import { useLibrary } from './hooks/useLibrary'
 import { errorMessage } from './lib/errors'
+import { collectCss, renderForExport } from './lib/exportDocument'
 import { extractHeadings, headingIndexAtLine } from './lib/outline'
 import { findNode, findRootFor, isWithinRoot, libraryFiles, preferredDocument } from './lib/tree'
-import type { CursorPosition, Heading, LibraryRoot, MenuAction, OpenResult, TreeNode, ViewMode } from './types'
+import type { CursorPosition, Heading, LibraryRoot, MenuAction, OpenResult, SearchResult, TreeNode, ViewMode } from './types'
 
 function stored(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
@@ -40,9 +44,33 @@ function storedWidth() {
   return Number.isFinite(value) && value >= 200 && value <= 480 ? value : 280
 }
 
+function storedScale() {
+  const value = Number(stored('prismquill.readingScale'))
+  return Number.isFinite(value) && value >= 0.8 && value <= 1.5 ? value : 1
+}
+
 function sameHeadings(a: Heading[], b: Heading[]) {
   return a.length === b.length && a.every((heading, index) => heading.id === b[index].id && heading.text === b[index].text && heading.level === b[index].level)
 }
+
+function parentDirectory(filePath: string) {
+  return filePath.replace(/[\\/][^\\/]*$/, '')
+}
+
+function isWithinPath(base: string, candidate: string) {
+  return candidate === base || candidate.startsWith(`${base}/`) || candidate.startsWith(`${base}\\`)
+}
+
+type DialogState = {
+  title: string
+  label: string
+  initialValue?: string
+  confirmLabel: string
+  selectStem?: boolean
+  submit: (value: string) => Promise<void>
+}
+
+const AUTOSAVE_DELAY_MS = 1000
 
 export default function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null)
@@ -54,7 +82,7 @@ export default function App() {
 
   const lib = useLibrary(notify)
   const tabs = useTabs(notify)
-  const { library, chooseFile, chooseFolder, acceptOpen, closeRoot: closeLibraryRoot } = lib
+  const { library, setLibrary, chooseFile, chooseFolder, acceptOpen, closeRoot: closeLibraryRoot } = lib
   const { activeTab, openPath, insertDocument, closeTabs } = tabs
 
   const [mode, setModeState] = useState<ViewMode>(storedMode)
@@ -62,23 +90,40 @@ export default function App() {
   const [outlineOpen, setOutlineOpen] = useState(() => storedBoolean('prismquill.outline', true))
   const [sidebarWidth, setSidebarWidth] = useState(storedWidth)
   const [dark, setDark] = useState(() => storedBoolean('prismquill.dark', true))
-  const [quickOpen, setQuickOpen] = useState(false)
+  const [autosave, setAutosave] = useState(() => storedBoolean('prismquill.autosave', false))
+  const [readingScale, setReadingScale] = useState(storedScale)
+  const [palette, setPalette] = useState<string | null>(null)
+  const [sidebarView, setSidebarView] = useState<SidebarView>('explorer')
+  const [searchFocusKey, setSearchFocusKey] = useState(0)
+  const [libraryVersion, setLibraryVersion] = useState(0)
+  const [focusMode, setFocusMode] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  const [dialog, setDialog] = useState<DialogState | null>(null)
+  const [exporting, setExporting] = useState(false)
   const [loading, setLoading] = useState(true)
   const [cursor, setCursor] = useState<CursorPosition | null>(null)
   const [previewHeadings, setPreviewHeadings] = useState<Heading[]>([])
   const [previewActive, setPreviewActive] = useState(-1)
   const editorRef = useRef<EditorHandle>(null)
   const previewRef = useRef<PreviewHandle>(null)
+  const pendingJump = useRef<{ path: string; line: number } | null>(null)
 
   const anyDirty = tabs.tabs.some(isDirty)
   const activeRoot = activeTab ? findRootFor(library.roots, activeTab.path) : null
   const files = useMemo(() => libraryFiles(library.roots), [library.roots])
   const livePaths = useMemo(() => tabs.tabs.map((tab) => tab.path), [tabs.tabs])
+  const savedKey = useMemo(() => tabs.tabs.map((tab) => tab.mtimeMs).join(','), [tabs.tabs])
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     store('prismquill.dark', String(dark))
   }, [dark])
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--reading-scale', String(readingScale))
+    store('prismquill.readingScale', String(readingScale))
+  }, [readingScale])
 
   useEffect(() => {
     document.title = activeTab ? `${isDirty(activeTab) ? '● ' : ''}${activeTab.name} — PrismQuill MD` : 'PrismQuill MD'
@@ -119,8 +164,40 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Files changed on disk: refresh the tree when needed and bring clean tabs up to date.
+  const { syncExternal } = tabs
+  useEffect(() => window.prismquill.onLibraryChanged((change) => {
+    if (change.library) setLibrary(change.library)
+    setLibraryVersion((current) => current + 1)
+    void syncExternal(change.changedPaths)
+  }), [setLibrary, syncExternal])
+
+  // Autosave: shortly after typing stops, and whenever the window loses focus.
+  const { saveAll } = tabs
+  useEffect(() => {
+    if (!autosave || !anyDirty) return
+    const timer = window.setTimeout(() => void saveAll(true), AUTOSAVE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [autosave, anyDirty, tabs.tabs, saveAll])
+
+  useEffect(() => {
+    if (!autosave) return
+    const onBlur = () => void saveAll(true)
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [autosave, saveAll])
+
   const openFile = useCallback(async () => showOpened(await chooseFile()), [chooseFile, showOpened])
   const openFolder = useCallback(async () => showOpened(await chooseFolder()), [chooseFolder, showOpened])
+  const openTour = useCallback(async () => {
+    try {
+      const result = await window.prismquill.openTour()
+      setLibrary(result.library)
+      await showOpened(result)
+    } catch (error) {
+      notify('error', errorMessage(error, 'Could not open the feature tour.'))
+    }
+  }, [notify, setLibrary, showOpened])
 
   const selectNode = useCallback((node: TreeNode, pin: boolean) => {
     if (node.kind === 'file') void openPath(node.path, { preview: !pin })
@@ -163,10 +240,178 @@ export default function App() {
     setOutlineOpen((current) => { store('prismquill.outline', String(!current)); return !current })
   }, [])
 
+  const toggleAutosave = useCallback(() => {
+    const next = !autosave
+    setAutosave(next)
+    store('prismquill.autosave', String(next))
+    notify('success', next ? 'Autosave on — edits save a second after you stop typing' : 'Autosave off')
+  }, [autosave, notify])
+
   const resizeSidebar = useCallback((width: number) => {
     setSidebarWidth(width)
     store('prismquill.sidebarWidth', String(width))
   }, [])
+
+  const showSearch = useCallback(() => {
+    setFocusMode(false)
+    setSidebarOpen(true)
+    setSidebarView('search')
+    setSearchFocusKey((current) => current + 1)
+  }, [])
+
+  /* ───────────── Jumping to a line (search results, go to line) ───────────── */
+
+  const jumpToLine = useCallback((line: number) => {
+    if (mode === 'preview') previewRef.current?.scrollToLine(line, true)
+    else editorRef.current?.goToLine(line)
+    if (mode === 'split') previewRef.current?.scrollToLine(line)
+  }, [mode])
+
+  useEffect(() => {
+    const jump = pendingJump.current
+    if (!jump || activeTab?.path !== jump.path) return
+    pendingJump.current = null
+    // Let the editor and preview render the new document first.
+    requestAnimationFrame(() => requestAnimationFrame(() => jumpToLine(jump.line)))
+  }, [activeTab?.path, jumpToLine])
+
+  const openSearchResult = useCallback(async (result: SearchResult) => {
+    if (activeTab?.path === result.path) {
+      jumpToLine(result.line)
+      return
+    }
+    pendingJump.current = { path: result.path, line: result.line }
+    await openPath(result.path, { preview: true })
+  }, [activeTab?.path, jumpToLine, openPath])
+
+  /* ───────────── File management ───────────── */
+
+  const defaultFolder = useCallback(() => {
+    if (activeRoot?.kind === 'directory' && activeTab) return parentDirectory(activeTab.path)
+    return library.roots.find((root) => root.kind === 'directory')?.rootPath ?? null
+  }, [activeRoot, activeTab, library.roots])
+
+  const newEntry = useCallback((kind: 'file' | 'folder', parent: string | null = defaultFolder()) => {
+    if (!parent) {
+      notify('error', 'Open a folder first — new files are created inside library folders.')
+      return
+    }
+    setDialog({
+      title: kind === 'file' ? 'New Markdown file' : 'New folder',
+      label: kind === 'file' ? 'File name' : 'Folder name',
+      initialValue: kind === 'file' ? 'Untitled.md' : 'New folder',
+      selectStem: kind === 'file',
+      confirmLabel: 'Create',
+      submit: async (name) => {
+        try {
+          const result = kind === 'file' ? await window.prismquill.createFile(parent, name) : await window.prismquill.createFolder(parent, name)
+          setLibrary(result.library)
+          setDialog(null)
+          if (kind === 'file') {
+            await openPath(result.path, { preview: false })
+            if (mode === 'preview') setMode('split')
+            requestAnimationFrame(() => editorRef.current?.goToLine(3))
+          }
+        } catch (error) {
+          notify('error', errorMessage(error, 'Could not create it.'))
+        }
+      },
+    })
+  }, [defaultFolder, mode, notify, openPath, setLibrary, setMode])
+
+  const { renamePath, dropPaths } = tabs
+  const renameEntry = useCallback((target: string) => {
+    const name = target.split(/[\\/]/).pop() ?? ''
+    setDialog({
+      title: 'Rename',
+      label: 'New name',
+      initialValue: name,
+      selectStem: true,
+      confirmLabel: 'Rename',
+      submit: async (next) => {
+        try {
+          const result = await window.prismquill.renameEntry(target, next)
+          setLibrary(result.library)
+          setDialog(null)
+          await renamePath(target, result.path)
+        } catch (error) {
+          notify('error', errorMessage(error, 'Could not rename it.'))
+        }
+      },
+    })
+  }, [notify, renamePath, setLibrary])
+
+  const deleteEntry = useCallback(async (target: string, kind: 'file' | 'directory') => {
+    const name = target.split(/[\\/]/).pop() ?? target
+    const message = kind === 'directory' ? `Move the folder “${name}” and everything in it to the trash?` : `Move “${name}” to the trash?`
+    if (!window.confirm(message)) return
+    try {
+      const result = await window.prismquill.deleteEntry(target)
+      setLibrary(result.library)
+      dropPaths((path) => isWithinPath(target, path))
+      notify('success', `Moved ${name} to the trash`)
+    } catch (error) {
+      notify('error', errorMessage(error, 'Could not delete it.'))
+    }
+  }, [dropPaths, notify, setLibrary])
+
+  const openExplorerMenu = useCallback((target: ExplorerTarget, x: number, y: number) => {
+    const folder = target.kind === 'directory' ? target.path : parentDirectory(target.path)
+    const inFolder = target.root.kind === 'directory'
+    const items: MenuItem[] = []
+    if (inFolder) {
+      items.push(
+        { label: 'New file…', icon: <FilePlus2 size={14} />, onSelect: () => newEntry('file', folder) },
+        { label: 'New folder…', icon: <FolderPlus size={14} />, onSelect: () => newEntry('folder', folder) },
+        { kind: 'separator' },
+      )
+    }
+    if (!target.isRoot) {
+      items.push(
+        { label: 'Rename…', icon: <Pencil size={14} />, onSelect: () => renameEntry(target.path) },
+        { label: 'Move to trash', icon: <Trash2 size={14} />, danger: true, onSelect: () => void deleteEntry(target.path, target.kind) },
+        { kind: 'separator' },
+      )
+    }
+    items.push(
+      { label: 'Reveal in file manager', icon: <FolderSearch size={14} />, onSelect: () => void window.prismquill.revealEntry(target.path).catch((error) => notify('error', errorMessage(error, 'Could not reveal it.'))) },
+      { label: 'Copy path', icon: <Copy size={14} />, onSelect: () => void navigator.clipboard.writeText(target.path).then(() => notify('success', 'Path copied')) },
+    )
+    if (target.isRoot) {
+      items.push({ kind: 'separator' }, { label: target.kind === 'file' ? 'Remove from sidebar' : 'Close folder', icon: <X size={14} />, onSelect: () => void closeRoot(target.root) })
+    }
+    setMenu({ x, y, items })
+  }, [closeRoot, deleteEntry, newEntry, notify, renameEntry])
+
+  const saveImage = useCallback(async (data: Uint8Array, extension: string) => {
+    if (!activeTab) return null
+    try {
+      const relative = await window.prismquill.saveAsset(activeTab.path, data, extension)
+      notify('success', `Image saved to ${relative}`)
+      return relative
+    } catch (error) {
+      notify('error', errorMessage(error, 'Could not save the image.'))
+      return null
+    }
+  }, [activeTab, notify])
+
+  /* ───────────── Export ───────────── */
+
+  const exportAs = useCallback(async (format: 'html' | 'pdf') => {
+    if (!activeTab || exporting) return
+    setExporting(true)
+    try {
+      const html = await renderForExport(activeTab.draft, activeTab.path)
+      const result = await window.prismquill.exportDocument({ path: activeTab.path, html, css: collectCss(), format })
+      if (result) notify('success', `Exported ${result.path.split(/[\\/]/).pop()}`)
+    } catch (error) {
+      notify('error', errorMessage(error, 'Export failed.'))
+    } finally {
+      setExporting(false)
+    }
+  }, [activeTab, exporting, notify])
+
+  /* ───────────── Outline ───────────── */
 
   const sourceHeadings = useMemo(() => mode === 'edit' && activeTab ? extractHeadings(activeTab.draft) : [], [mode, activeTab])
   const headings = mode === 'edit' ? sourceHeadings : previewHeadings
@@ -181,11 +426,16 @@ export default function App() {
     else if (heading.id) previewRef.current?.scrollToId(heading.id)
   }, [mode])
 
+  /* ───────────── Commands and shortcuts ───────────── */
+
+  const hasDocument = Boolean(activeTab)
   const menuHandlers = useRef<Partial<Record<MenuAction, () => void>>>({})
   menuHandlers.current = {
     'open-file': () => void openFile(),
     'open-folder': () => void openFolder(),
-    'quick-open': () => { if (library.roots.length > 0) setQuickOpen(true) },
+    'quick-open': () => { if (library.roots.length > 0) setPalette('') },
+    'command-palette': () => setPalette('>'),
+    'new-file': () => newEntry('file'),
     save: () => void tabs.saveActive(),
     'save-all': () => void tabs.saveAll(),
     'close-tab': () => { tabs.closeTab() },
@@ -196,6 +446,11 @@ export default function App() {
     'toggle-sidebar': toggleSidebar,
     'toggle-outline': toggleOutline,
     'toggle-edit': () => setMode(mode === 'edit' ? 'preview' : 'edit'),
+    'toggle-focus': () => setFocusMode((current) => !current),
+    'export-html': () => void exportAs('html'),
+    'export-pdf': () => void exportAs('pdf'),
+    search: () => { if (library.roots.length > 0) showSearch() },
+    shortcuts: () => setShortcutsOpen(true),
   }
 
   // Shortcuts are handled here (and also listed in the app menu for discoverability). preventDefault stops
@@ -210,8 +465,14 @@ export default function App() {
 
   useEffect(() => window.prismquill.onMenuAction(runAction), [runAction])
 
+  const overlayOpen = palette !== null || shortcutsOpen || menu !== null || dialog !== null
   useEffect(() => {
     function handleKeyboard(event: KeyboardEvent) {
+      if (event.key === 'Escape' && focusMode && !overlayOpen) {
+        event.preventDefault()
+        setFocusMode(false)
+        return
+      }
       const action = shortcutFor(event)
       if (!action) return
       event.preventDefault()
@@ -220,7 +481,7 @@ export default function App() {
     }
     window.addEventListener('keydown', handleKeyboard, true)
     return () => window.removeEventListener('keydown', handleKeyboard, true)
-  }, [runAction])
+  }, [focusMode, overlayOpen, runAction])
 
   useEffect(() => window.prismquill.onOpenRequest((targetPath) => {
     void acceptOpen(targetPath).then(showOpened)
@@ -236,6 +497,44 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', protectUnsaved)
   }, [anyDirty])
 
+  const { closeUnusedFiles } = lib
+  const commands = useMemo<PaletteCommand[]>(() => {
+    const run = (action: MenuAction) => () => runAction(action)
+    const list: Array<PaletteCommand | false> = [
+      { id: 'quick-open', group: 'Go', label: 'Go to file…', shortcut: 'Ctrl+P', run: () => setPalette('') },
+      hasDocument && { id: 'go-line', group: 'Go', label: 'Go to line…', run: () => setPalette(':') },
+      { id: 'search', group: 'Go', label: 'Search in all files', shortcut: 'Ctrl+Shift+F', run: run('search') },
+      { id: 'new-file', group: 'File', label: 'New Markdown file…', shortcut: 'Ctrl+N', run: run('new-file') },
+      { id: 'new-folder', group: 'File', label: 'New folder…', run: () => newEntry('folder') },
+      { id: 'open-file', group: 'File', label: 'Open Markdown file…', shortcut: 'Ctrl+O', run: run('open-file') },
+      { id: 'open-folder', group: 'File', label: 'Open folder…', shortcut: 'Ctrl+Shift+O', run: run('open-folder') },
+      hasDocument && { id: 'save', group: 'File', label: 'Save', shortcut: 'Ctrl+S', run: run('save') },
+      { id: 'save-all', group: 'File', label: 'Save all', shortcut: 'Ctrl+Alt+S', run: run('save-all') },
+      { id: 'autosave', group: 'File', label: autosave ? 'Turn autosave off' : 'Turn autosave on', run: toggleAutosave },
+      hasDocument && { id: 'export-html', group: 'File', label: 'Export as HTML…', run: run('export-html') },
+      hasDocument && { id: 'export-pdf', group: 'File', label: 'Export as PDF…', run: run('export-pdf') },
+      hasDocument && { id: 'rename', group: 'File', label: 'Rename current file…', run: () => activeTab && renameEntry(activeTab.path) },
+      hasDocument && { id: 'reveal', group: 'File', label: 'Reveal current file in file manager', run: () => activeTab && void window.prismquill.revealEntry(activeTab.path) },
+      { id: 'clear-files', group: 'File', label: 'Remove single files without open tabs from the sidebar', run: () => void closeUnusedFiles() },
+      { id: 'refresh', group: 'File', label: 'Refresh library', shortcut: 'F5', run: run('refresh') },
+      hasDocument && { id: 'close-tab', group: 'Tabs', label: 'Close tab', shortcut: 'Ctrl+W', run: run('close-tab') },
+      { id: 'reopen-tab', group: 'Tabs', label: 'Reopen closed tab', shortcut: 'Ctrl+Shift+T', run: run('reopen-tab') },
+      { id: 'mode-preview', group: 'View', label: 'Preview mode', run: () => setMode('preview') },
+      { id: 'mode-split', group: 'View', label: 'Split mode (edit + preview)', run: () => setMode('split') },
+      { id: 'mode-edit', group: 'View', label: 'Edit mode', shortcut: 'Ctrl+E', run: () => setMode('edit') },
+      { id: 'focus', group: 'View', label: focusMode ? 'Leave focus mode' : 'Focus mode', shortcut: 'Ctrl+Shift+Enter', run: run('toggle-focus') },
+      { id: 'sidebar', group: 'View', label: 'Toggle sidebar', shortcut: 'Ctrl+\\', run: run('toggle-sidebar') },
+      { id: 'outline', group: 'View', label: 'Toggle outline', shortcut: 'Ctrl+Shift+L', run: run('toggle-outline') },
+      { id: 'theme', group: 'View', label: dark ? 'Switch to light theme' : 'Switch to dark theme', run: () => setDark((current) => !current) },
+      { id: 'bigger', group: 'View', label: 'Larger reading text', run: () => setReadingScale((current) => Math.min(1.5, Math.round((current + 0.1) * 10) / 10)) },
+      { id: 'smaller', group: 'View', label: 'Smaller reading text', run: () => setReadingScale((current) => Math.max(0.8, Math.round((current - 0.1) * 10) / 10)) },
+      { id: 'reset-size', group: 'View', label: 'Reset reading text size', run: () => setReadingScale(1) },
+      { id: 'shortcuts', group: 'Help', label: 'Keyboard shortcuts', shortcut: 'Ctrl+/', run: run('shortcuts') },
+      { id: 'tour', group: 'Help', label: 'Open the feature tour', run: () => void openTour() },
+    ]
+    return list.filter((command): command is PaletteCommand => Boolean(command))
+  }, [activeTab, autosave, closeUnusedFiles, dark, focusMode, hasDocument, newEntry, openTour, renameEntry, runAction, setMode, toggleAutosave])
+
   if (loading) {
     return (
       <div className="splash" aria-busy="true">
@@ -248,32 +547,38 @@ export default function App() {
   const breadcrumb = activeTab
     ? [...(activeRoot?.kind === 'directory' ? [activeRoot.name] : []), ...activeTab.relativePath.split(/[\\/]/)]
     : []
-  const showOutline = outlineOpen && Boolean(activeTab)
+  const showOutline = outlineOpen && Boolean(activeTab) && !focusMode
 
   return (
-    <div className="app-shell">
-      <Toolbar
-        breadcrumb={breadcrumb}
-        hasDocument={Boolean(activeTab)}
-        dirty={Boolean(activeTab && isDirty(activeTab))}
-        saving={Boolean(activeTab && tabs.savingPath === activeTab.path)}
-        sidebarOpen={sidebarOpen}
-        outlineOpen={outlineOpen}
-        dark={dark}
-        mode={mode}
-        onQuickOpen={() => runAction('quick-open')}
-        onSave={() => void tabs.saveActive()}
-        onToggleSidebar={toggleSidebar}
-        onToggleOutline={toggleOutline}
-        onToggleTheme={() => setDark((current) => !current)}
-        onMode={setMode}
-      />
+    <div className={`app-shell ${focusMode ? 'focus-mode' : ''}`}>
+      {!focusMode && (
+        <Toolbar
+          breadcrumb={breadcrumb}
+          hasDocument={Boolean(activeTab)}
+          dirty={Boolean(activeTab && isDirty(activeTab))}
+          saving={Boolean(activeTab && tabs.savingPath === activeTab.path)}
+          sidebarOpen={sidebarOpen}
+          outlineOpen={outlineOpen}
+          dark={dark}
+          mode={mode}
+          exporting={exporting}
+          onQuickOpen={() => runAction('quick-open')}
+          onCommandPalette={() => runAction('command-palette')}
+          onSave={() => void tabs.saveActive()}
+          onToggleSidebar={toggleSidebar}
+          onToggleOutline={toggleOutline}
+          onToggleTheme={() => setDark((current) => !current)}
+          onToggleFocus={() => setFocusMode(true)}
+          onExport={(format) => void exportAs(format)}
+          onMode={setMode}
+        />
+      )}
 
       {library.roots.length === 0 ? (
-        <EmptyState recent={lib.recent} onOpenFile={openFile} onOpenFolder={openFolder} onOpenRecent={async (item) => showOpened(await lib.openRecent(item))} onClearRecent={lib.clearRecent} />
+        <EmptyState recent={lib.recent} onOpenFile={openFile} onOpenFolder={openFolder} onOpenTour={openTour} onOpenRecent={async (item) => showOpened(await lib.openRecent(item))} onClearRecent={lib.clearRecent} />
       ) : (
         <div className="workspace-shell">
-          {sidebarOpen && (
+          {sidebarOpen && !focusMode && (
             <Sidebar
               library={library}
               activePath={tabs.activePath}
@@ -284,17 +589,35 @@ export default function App() {
               onOpenFile={openFile}
               onOpenFolder={openFolder}
               onRefresh={() => void lib.refresh()}
-              onClearFiles={() => void lib.closeUnusedFiles()}
+              onClearFiles={() => void closeUnusedFiles()}
+              onNewFile={() => newEntry('file')}
+              onContextMenu={openExplorerMenu}
+              view={sidebarView}
+              onViewChange={(view) => { setSidebarView(view); if (view === 'search') setSearchFocusKey((current) => current + 1) }}
+              searchFocusKey={searchFocusKey}
+              searchRefreshKey={`${libraryVersion}:${savedKey}`}
+              onOpenSearchResult={(result) => void openSearchResult(result)}
             />
           )}
           <div className="document-shell">
-            <TabBar tabs={tabs.tabs} activePath={tabs.activePath} onSelect={tabs.setActivePath} onClose={(path) => { tabs.closeTab(path) }} onPin={tabs.pin} />
+            {!focusMode && <TabBar tabs={tabs.tabs} activePath={tabs.activePath} onSelect={tabs.setActivePath} onClose={(path) => { tabs.closeTab(path) }} onPin={tabs.pin} />}
             {activeTab ? (
               <>
+                {activeTab.external && (
+                  <ChangedBanner
+                    kind={activeTab.external}
+                    name={activeTab.name}
+                    onReload={() => void tabs.reloadFromDisk(activeTab.path)}
+                    onKeep={() => void tabs.keepLocal(activeTab.path)}
+                    onClose={() => dropPaths((path) => path === activeTab.path)}
+                  />
+                )}
                 <div className="document-body">
+                  <ErrorBoundary key={activeTab.path}>
                   <DocumentPane
                     tab={activeTab}
                     mode={mode}
+                    dark={dark}
                     livePaths={livePaths}
                     editorRef={editorRef}
                     previewRef={previewRef}
@@ -303,28 +626,64 @@ export default function App() {
                     onNavigate={navigate}
                     onHeadings={updatePreviewHeadings}
                     onActiveHeading={setPreviewActive}
+                    onSaveImage={saveImage}
+                    onCopied={(text) => notify('success', text)}
                   />
+                  </ErrorBoundary>
                   {showOutline && <OutlinePanel headings={headings} activeIndex={activeHeading} onSelect={selectHeading} />}
                 </div>
-                <StatusBar tab={activeTab} rootName={activeRoot?.name} dirty={isDirty(activeTab)} mode={mode} cursor={cursor} />
+                {!focusMode && (
+                  <StatusBar
+                    tab={activeTab}
+                    rootName={activeRoot?.name}
+                    dirty={isDirty(activeTab)}
+                    mode={mode}
+                    cursor={cursor}
+                    autosave={autosave}
+                    onToggleAutosave={toggleAutosave}
+                  />
+                )}
               </>
             ) : (
               <main className="no-document">
                 <FileQuestion size={36} strokeWidth={1.5} />
                 <h2>No document open</h2>
                 <p>Pick a file from the explorer, or jump straight to one.</p>
-                <button className="ghost-button" onClick={() => setQuickOpen(true)}><Search size={14} /> Quick Open <kbd>Ctrl</kbd><kbd>P</kbd></button>
+                <div className="no-document-actions">
+                  <button className="ghost-button" onClick={() => setPalette('')}><Search size={14} /> Quick Open <kbd>Ctrl</kbd><kbd>P</kbd></button>
+                  <button className="ghost-button" onClick={() => newEntry('file')}><FilePlus2 size={14} /> New file <kbd>Ctrl</kbd><kbd>N</kbd></button>
+                </div>
               </main>
             )}
           </div>
         </div>
       )}
-      {quickOpen && (
+      {focusMode && (
+        <button className="focus-exit" onClick={() => setFocusMode(false)} title="Leave focus mode (Esc)">Esc · Leave focus mode</button>
+      )}
+      {palette !== null && (
         <QuickOpen
+          key={palette}
+          initialQuery={palette}
           files={files}
+          commands={commands}
           recentPaths={tabs.recentPaths}
-          onClose={() => { setQuickOpen(false); editorRef.current?.focus() }}
-          onOpen={(path) => { setQuickOpen(false); void tabs.openPath(path, { preview: false }) }}
+          onClose={() => { setPalette(null); editorRef.current?.focus() }}
+          onOpen={(path) => { setPalette(null); void tabs.openPath(path, { preview: false }) }}
+          onGoToLine={hasDocument ? jumpToLine : undefined}
+        />
+      )}
+      {shortcutsOpen && <ShortcutSheet groups={SHORTCUT_GROUPS} onClose={() => setShortcutsOpen(false)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {dialog && (
+        <InputDialog
+          title={dialog.title}
+          label={dialog.label}
+          initialValue={dialog.initialValue}
+          confirmLabel={dialog.confirmLabel}
+          selectStem={dialog.selectStem}
+          onSubmit={dialog.submit}
+          onClose={() => setDialog(null)}
         />
       )}
       {toast && <Toast key={toast.id} toast={toast} onClose={() => setToast(null)} />}
@@ -336,6 +695,8 @@ const SHORTCUTS: Array<[string, MenuAction]> = [
   ['ctrl+o', 'open-file'],
   ['ctrl+shift+o', 'open-folder'],
   ['ctrl+p', 'quick-open'],
+  ['ctrl+shift+p', 'command-palette'],
+  ['ctrl+n', 'new-file'],
   ['ctrl+s', 'save'],
   ['ctrl+alt+s', 'save-all'],
   ['ctrl+w', 'close-tab'],
@@ -343,18 +704,60 @@ const SHORTCUTS: Array<[string, MenuAction]> = [
   ['ctrl+tab', 'next-tab'],
   ['ctrl+shift+tab', 'prev-tab'],
   ['ctrl+b', 'toggle-sidebar'],
+  ['ctrl+\\', 'toggle-sidebar'],
   ['ctrl+shift+l', 'toggle-outline'],
   ['ctrl+e', 'toggle-edit'],
+  ['ctrl+shift+enter', 'toggle-focus'],
+  ['ctrl+shift+f', 'search'],
+  ['ctrl+/', 'shortcuts'],
   ['f5', 'refresh'],
 ]
+
+/** Inside the editor these keys format text instead of running the app-wide action. */
+const EDITOR_OWNED = new Set(['ctrl+b'])
 
 function shortcutFor(event: KeyboardEvent): MenuAction | null {
   const combo = [event.ctrlKey || event.metaKey ? 'ctrl' : '', event.shiftKey ? 'shift' : '', event.altKey ? 'alt' : '', event.key.toLocaleLowerCase()]
     .filter(Boolean)
     .join('+')
+  if (EDITOR_OWNED.has(combo) && event.target instanceof Element && event.target.closest('.cm-editor')) return null
   return SHORTCUTS.find(([shortcut]) => shortcut === combo)?.[1] ?? null
 }
 
 function decodeHash(hash: string) {
   try { return decodeURIComponent(hash.slice(1)) } catch { return hash.slice(1) }
 }
+
+const SHORTCUT_GROUPS: ShortcutGroup[] = [
+  {
+    title: 'Files',
+    items: [
+      ['Quick open', 'Ctrl+P'], ['Command palette', 'Ctrl+Shift+P'], ['Search in all files', 'Ctrl+Shift+F'],
+      ['New file', 'Ctrl+N'], ['Open file', 'Ctrl+O'], ['Open folder', 'Ctrl+Shift+O'],
+      ['Save', 'Ctrl+S'], ['Save all', 'Ctrl+Alt+S'], ['Refresh library', 'F5'],
+    ],
+  },
+  {
+    title: 'Tabs & view',
+    items: [
+      ['Close tab', 'Ctrl+W'], ['Reopen closed tab', 'Ctrl+Shift+T'], ['Next / previous tab', 'Ctrl+Tab Ctrl+Shift+Tab'],
+      ['Edit ↔ preview', 'Ctrl+E'], ['Focus mode', 'Ctrl+Shift+Enter'], ['Toggle sidebar', 'Ctrl+\\'],
+      ['Toggle outline', 'Ctrl+Shift+L'], ['This sheet', 'Ctrl+/'],
+    ],
+  },
+  {
+    title: 'Formatting (in the editor)',
+    items: [
+      ['Bold / italic', 'Ctrl+B Ctrl+I'], ['Link', 'Ctrl+K'], ['Strikethrough', 'Ctrl+Shift+X'], ['Inline code', 'Ctrl+`'],
+      ['Heading 1–6', 'Ctrl+1 Ctrl+6'], ['Numbered / bulleted list', 'Ctrl+Shift+7 Ctrl+Shift+8'], ['Task list', 'Ctrl+Shift+9'],
+      ['Find / replace', 'Ctrl+F'],
+    ],
+  },
+  {
+    title: 'Tips',
+    items: [
+      ['Paste a URL over selected text', 'makes a link'], ['Paste or drop an image', 'saves to assets/'],
+      ['Click a task checkbox in the preview', 'ticks it in the source'], ['Type > in Quick Open', 'runs commands'], ['Type : in Quick Open', 'goes to a line'],
+    ],
+  },
+]
