@@ -1,11 +1,8 @@
 import { useCallback, useState } from 'react'
+import { errorMessage } from '../lib/errors'
 import type { Library, OpenResult, RecentItem } from '../types'
 
 type Notify = (kind: 'success' | 'error', text: string) => void
-
-function message(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback
-}
 
 export function useLibrary(notify: Notify) {
   const [library, setLibrary] = useState<Library>({ roots: [] })
@@ -22,7 +19,7 @@ export function useLibrary(notify: Notify) {
       const result = await action()
       return result ? adopt(result) : null
     } catch (error) {
-      notify('error', message(error, fallback))
+      notify('error', errorMessage(error, fallback))
       return null
     }
   }, [adopt, notify])
@@ -42,7 +39,7 @@ export function useLibrary(notify: Notify) {
       setLibrary(await window.prismquill.refreshLibrary())
       notify('success', 'Library refreshed')
     } catch (error) {
-      notify('error', message(error, 'Could not refresh library.'))
+      notify('error', errorMessage(error, 'Could not refresh library.'))
     }
   }, [notify])
 
@@ -50,11 +47,19 @@ export function useLibrary(notify: Notify) {
     try {
       setLibrary(await window.prismquill.closeRoot(rootPath))
     } catch (error) {
-      notify('error', message(error, 'Could not close that item.'))
+      notify('error', errorMessage(error, 'Could not close that item.'))
+    }
+  }, [notify])
+
+  const closeUnusedFiles = useCallback(async () => {
+    try {
+      setLibrary(await window.prismquill.closeUnusedFiles())
+    } catch (error) {
+      notify('error', errorMessage(error, 'Could not clear open files.'))
     }
   }, [notify])
 
   const clearRecent = useCallback(async () => setRecent(await window.prismquill.clearRecent()), [])
 
-  return { library, setLibrary, recent, setRecent, chooseFile, chooseFolder, acceptOpen, openRecent, refresh, closeRoot, clearRecent }
+  return { library, setLibrary, recent, setRecent, chooseFile, chooseFolder, acceptOpen, openRecent, refresh, closeRoot, closeUnusedFiles, clearRecent }
 }

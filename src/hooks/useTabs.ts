@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { errorMessage } from '../lib/errors'
 import type { MarkdownDocument, SessionState, Tab } from '../types'
 
 type Notify = (kind: 'success' | 'error', text: string) => void
 
 export function isDirty(tab: Tab) {
   return tab.draft !== tab.content
-}
-
-function message(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback
 }
 
 export function useTabs(notify: Notify) {
@@ -59,7 +56,7 @@ export function useTabs(notify: Notify) {
       insertDocument(await window.prismquill.readDocument(path), preview)
       return true
     } catch (error) {
-      notify('error', message(error, 'Could not open document.'))
+      notify('error', errorMessage(error, 'Could not open document.'))
       return false
     }
   }, [insertDocument, notify])
@@ -131,7 +128,7 @@ export function useTabs(notify: Notify) {
       setTabs((current) => current.map((candidate) => candidate.path === tab.path ? { ...candidate, content, mtimeMs: result.mtimeMs } : candidate))
       return true
     } catch (error) {
-      notify('error', message(error, 'Could not save document.'))
+      notify('error', errorMessage(error, 'Could not save document.'))
       return false
     } finally {
       setSavingPath(null)

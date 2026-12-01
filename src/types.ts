@@ -111,6 +111,7 @@ export type PrismQuillApi = {
   rejectOpenRequest: (targetPath: string) => Promise<void>
   refreshLibrary: () => Promise<Library>
   closeRoot: (rootPath: string) => Promise<Library>
+  closeUnusedFiles: () => Promise<Library>
   updateSession: (state: SessionState) => Promise<void>
   getRecent: () => Promise<RecentItem[]>
   openRecent: (targetPath: string) => Promise<OpenResult>

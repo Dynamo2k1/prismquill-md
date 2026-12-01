@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('prismquill', {
   rejectOpenRequest: (targetPath) => ipcRenderer.invoke('workspace:reject-open', targetPath),
   refreshLibrary: () => ipcRenderer.invoke('library:refresh'),
   closeRoot: (rootPath) => ipcRenderer.invoke('library:close-root', rootPath),
+  closeUnusedFiles: () => ipcRenderer.invoke('library:close-files'),
   updateSession: (state) => ipcRenderer.invoke('session:update', state),
   getRecent: () => ipcRenderer.invoke('recent:list'),
   openRecent: (targetPath) => ipcRenderer.invoke('recent:open', targetPath),

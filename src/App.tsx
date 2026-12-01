@@ -12,6 +12,7 @@ import { Toast, type ToastMessage } from './components/Toast'
 import { Toolbar } from './components/Toolbar'
 import { isDirty, useTabs } from './hooks/useTabs'
 import { useLibrary } from './hooks/useLibrary'
+import { errorMessage } from './lib/errors'
 import { extractHeadings, headingIndexAtLine } from './lib/outline'
 import { findNode, findRootFor, isWithinRoot, libraryFiles, preferredDocument } from './lib/tree'
 import type { CursorPosition, Heading, LibraryRoot, MenuAction, OpenResult, TreeNode, ViewMode } from './types'
@@ -111,7 +112,7 @@ export default function App() {
           if (preferred) await openPath(preferred.path, { preview: true })
         }
       })
-      .catch((error) => notify('error', error instanceof Error ? error.message : 'Could not initialize PrismQuill.'))
+      .catch((error) => notify('error', errorMessage(error, 'Could not initialize PrismQuill.')))
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
     // Runs once on startup.
@@ -137,7 +138,7 @@ export default function App() {
       return
     }
     if (/^(?:https?:|mailto:)/i.test(href)) {
-      try { await window.prismquill.openExternal(href) } catch (error) { notify('error', error instanceof Error ? error.message : 'Could not open link.') }
+      try { await window.prismquill.openExternal(href) } catch (error) { notify('error', errorMessage(error, 'Could not open link.')) }
       return
     }
     try {
@@ -145,7 +146,7 @@ export default function App() {
       const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
       if (hash) window.setTimeout(() => previewRef.current?.scrollToId(decodeHash(hash), false), 60)
     } catch (error) {
-      notify('error', error instanceof Error ? error.message : 'Could not open linked document.')
+      notify('error', errorMessage(error, 'Could not open linked document.'))
     }
   }, [activeTab, insertDocument, notify])
 
@@ -283,6 +284,7 @@ export default function App() {
               onOpenFile={openFile}
               onOpenFolder={openFolder}
               onRefresh={() => void lib.refresh()}
+              onClearFiles={() => void lib.closeUnusedFiles()}
             />
           )}
           <div className="document-shell">

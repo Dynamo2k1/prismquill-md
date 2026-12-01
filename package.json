@@ -44,6 +44,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "!electron/**/*.test.*",
       "build-resources/icon.png",
       "package.json"
     ],

@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell } = require('
 const fs = require('node:fs/promises')
 const fsSync = require('node:fs')
 const path = require('node:path')
+const { pickEvictableRoot } = require('./library-utils.cjs')
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -180,7 +181,7 @@ function sessionSnapshot() {
   const tabs = sessionState.tabs.filter((tab) => rootContaining(tab.path))
   const activePath = sessionState.activePath && rootContaining(sessionState.activePath) ? sessionState.activePath : null
   return {
-    roots: roots.map(({ kind, rootPath }) => ({ kind, rootPath })),
+    roots: roots.map(({ kind, rootPath, lastUsed }) => ({ kind, rootPath, lastUsed })),
     tabs,
     activePath,
   }
@@ -202,7 +203,11 @@ async function restoreSession() {
   if (!session || !Array.isArray(session.roots)) return
   for (const saved of session.roots.slice(0, MAX_ROOTS)) {
     if (!saved || typeof saved.rootPath !== 'string') continue
-    try { await addRoot(saved.rootPath) } catch { /* Missing paths are skipped. */ }
+    try {
+      const { rootPath } = await addRoot(saved.rootPath)
+      const root = roots.find((candidate) => candidate.rootPath === rootPath)
+      if (root && Number.isFinite(saved.lastUsed)) root.lastUsed = saved.lastUsed
+    } catch { /* Missing paths are skipped. */ }
   }
   const tabs = Array.isArray(session.tabs) ? session.tabs : []
   sessionState = {
@@ -215,7 +220,7 @@ async function restoreSession() {
 }
 
 function serializeLibrary() {
-  return { roots: roots.map((root) => ({ ...root })) }
+  return { roots: roots.map(({ lastUsed: _lastUsed, ...root }) => root) }
 }
 
 async function addRoot(targetPath) {
@@ -226,14 +231,34 @@ async function addRoot(targetPath) {
   const kind = stat.isDirectory() ? 'directory' : 'file'
 
   const container = roots.find((root) => root.rootPath === canonical || (root.kind === 'directory' && isInside(root.rootPath, canonical)))
-  if (container) return { kind, canonical, rootPath: container.rootPath }
+  if (container) {
+    container.lastUsed = Date.now()
+    return { kind, canonical, rootPath: container.rootPath }
+  }
 
-  if (roots.length >= MAX_ROOTS) throw new Error(`PrismQuill can keep up to ${MAX_ROOTS} files and folders open. Close one first.`)
-  const root = { kind, rootPath: canonical, name: path.basename(canonical) || canonical }
+  const root = { kind, rootPath: canonical, name: path.basename(canonical) || canonical, lastUsed: Date.now() }
   Object.assign(root, await scanRoot(root))
   if (kind === 'directory') roots = roots.filter((existing) => !isInside(canonical, existing.rootPath))
+  makeRoomForRoot()
   roots.push(root)
   return { kind, canonical, rootPath: canonical }
+}
+
+/** Single files opened over time pile up; drop the least recently used ones that have no open tab. */
+function makeRoomForRoot() {
+  while (roots.length >= MAX_ROOTS) {
+    const evict = pickEvictableRoot(roots, sessionState.tabs.map((tab) => tab.path))
+    if (!evict) throw new Error(`PrismQuill can keep up to ${MAX_ROOTS} folders and open files. Close a folder from the sidebar to open more.`)
+    roots = roots.filter((root) => root !== evict)
+  }
+}
+
+/** Removes every single-file entry that has no open tab. */
+function closeUnusedFiles() {
+  const open = new Set(sessionState.tabs.map((tab) => tab.path))
+  roots = roots.filter((root) => root.kind !== 'file' || open.has(root.rootPath))
+  scheduleSessionWrite()
+  return serializeLibrary()
 }
 
 async function openRoot(targetPath) {
@@ -467,6 +492,7 @@ ipcMain.handle('library:initial', async () => {
 })
 ipcMain.handle('library:refresh', () => refreshLibrary())
 ipcMain.handle('library:close-root', (_event, rootPath) => closeRoot(rootPath))
+ipcMain.handle('library:close-files', () => closeUnusedFiles())
 ipcMain.handle('session:update', (_event, state) => updateSession(state))
 ipcMain.handle('workspace:choose-file', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {

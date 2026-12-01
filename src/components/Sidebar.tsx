@@ -13,6 +13,7 @@ type SidebarProps = {
   onOpenFile: () => void
   onOpenFolder: () => void
   onRefresh: () => void
+  onClearFiles: () => void
 }
 
 const INDENT = 14
@@ -119,7 +120,7 @@ function FolderRoot({ root, tree, activePath, onSelect, onClose, forceOpen }: {
   )
 }
 
-export function Sidebar({ library, activePath, width, onResize, onSelect, onCloseRoot, onOpenFile, onOpenFolder, onRefresh }: SidebarProps) {
+export function Sidebar({ library, activePath, width, onResize, onSelect, onCloseRoot, onOpenFile, onOpenFolder, onRefresh, onClearFiles }: SidebarProps) {
   const [query, setQuery] = useState('')
   const rootsKey = library.roots.map((root) => root.rootPath).join('\n')
   const previousRoots = useRef(rootsKey)
@@ -166,7 +167,10 @@ export function Sidebar({ library, activePath, width, onResize, onSelect, onClos
       <nav className="file-tree" role="tree" aria-label="Markdown files">
         {files.length > 0 && (
           <section className="tree-section">
-            <div className="section-title">Open files</div>
+            <div className="section-title">
+              Open files
+              <button className="section-action" onClick={onClearFiles} title="Remove files that are not open in a tab">Clear</button>
+            </div>
             {files.map(({ root, tree }) => (
               <FileRow
                 key={root.rootPath}
