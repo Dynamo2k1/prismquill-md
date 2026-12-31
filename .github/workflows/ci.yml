@@ -10,7 +10,12 @@ permissions:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -23,5 +28,12 @@ jobs:
         run: npm ci
       - name: Test and build
         run: npm run check
-      - name: Test the running app
+      - name: Check shipped libraries for known vulnerabilities
+        if: runner.os == 'Linux'
+        run: npm audit --omit=dev
+      - name: Test the running app (Linux)
+        if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1440x1000x24 -noreset" npm run test:e2e
+      - name: Test the running app (Windows)
+        if: runner.os == 'Windows'
+        run: npm run test:e2e
