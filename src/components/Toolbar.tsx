@@ -104,7 +104,7 @@ export function Toolbar(props: ToolbarProps) {
         <button className="icon-button" onClick={props.onToggleTheme} title="Toggle theme" aria-label="Toggle theme">
           {props.dark ? <Sun size={17} /> : <Moon size={17} />}
         </button>
-        <button className={`save-button ${props.dirty ? 'primary' : ''}`} onClick={props.onSave} disabled={!props.hasDocument || !props.dirty || props.saving}>
+        <button className={`save-button ${props.dirty ? 'primary' : ''}`} onClick={props.onSave} disabled={!props.hasDocument || !props.dirty || props.saving} aria-label={props.saving ? 'Saving…' : props.dirty ? 'Save' : 'Saved'}>
           <Save size={14} /> <span className="save-label">{props.saving ? 'Saving…' : props.dirty ? 'Save' : 'Saved'}</span>
         </button>
       </div>

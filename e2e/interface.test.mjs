@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import net from 'node:net'
+import path from 'node:path'
 import { createRequire } from 'node:module'
 import { afterEach, test } from 'node:test'
 import { createWorkspace, editMode, eventually, openFile } from './app.mjs'
@@ -16,6 +17,7 @@ const focusedName = (page) => page.evaluate(() => document.activeElement?.datase
 
 test('settings apply at once and survive a restart', async () => {
   const { app, page } = await start({ 'README.md': '# Home\n' })
+  const settings = path.join(await app.evaluate(({ app: electron }) => electron.getPath('userData')), 'settings.json')
   await page.keyboard.press('Control+,')
   await page.getByRole('combobox', { name: 'Theme' }).selectOption('light')
   await page.getByRole('combobox', { name: 'Reading font' }).selectOption('serif')
@@ -31,7 +33,9 @@ test('settings apply at once and survive a restart', async () => {
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].setBounds({ x: 40, y: 40, width: 1000, height: 700 }) })
   await app.close()
   const again = await workspace.launch()
-  await again.page.locator('.markdown-body h1').waitFor()
+  await again.page.locator('.markdown-body h1').waitFor().catch(async (error) => {
+    throw new Error(`${error.message}\nWindow: ${await again.page.locator('body').innerText()}\nSettings: ${await fs.readFile(settings, 'utf8').catch(String)}`)
+  })
   await check(again.page)
   const size = await again.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getNormalBounds().width)
   assert.ok(Math.abs(size - 1000) < 4, `the window size is remembered (${size})`)
@@ -105,7 +109,7 @@ test('allowing internet images covers only the document they were allowed in', a
 })
 
 test('there are no known accessibility violations', async () => {
-  const { page } = await start({ 'README.md': '# Home\n\n#tag [[a]] [[missing]]\n\n> [!NOTE]\n> Text with [a link](a.md) and `code`.\n\n> [!TIP]\n> x\n\n> [!IMPORTANT]\n> x\n\n> [!WARNING]\n> x\n\n> [!CAUTION]\n> x\n\n- [ ] task\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```js\nconst a = 1 // comment\n```\n', 'a.md': '# A\n' })
+  const { app, page } = await start({ 'README.md': `# Home\n\n#tag [[a]] [[missing]]\n\n> [!NOTE]\n> Text with [a link](a.md) and \`code\`.\n\n> [!TIP]\n> x\n\n> [!IMPORTANT]\n> x\n\n> [!WARNING]\n> x\n\n> [!CAUTION]\n> x\n\n- [ ] task\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n\`\`\`js\nconst a = 1 // comment\n\`\`\`\n\n    ${'indented code '.repeat(20)}\n`, 'a.md': '# A\n' })
   await page.evaluate(await fs.readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8'))
   // While a dialog is open, only the dialog counts: what is behind it is blurred and out of reach.
   const scan = async (label, area = 'body') => {
@@ -123,7 +127,11 @@ test('there are no known accessibility violations', async () => {
     found.push(...await scan(`${theme} settings`, '.palette-backdrop'))
     await page.keyboard.press('Escape')
     await page.locator('.mode-switch [aria-label="Split"]').click()
-    found.push(...await scan(`${theme} split`))
+    // Narrow windows hide labels and make code scroll.
+    for (const width of [1400, 1000]) {
+      await app.evaluate(({ BrowserWindow }, size) => { BrowserWindow.getAllWindows()[0].setBounds({ x: 0, y: 0, width: size, height: 750 }) }, width)
+      found.push(...await scan(`${theme} split ${width}`))
+    }
   }
   await page.keyboard.press('Control+p')
   found.push(...await scan('quick open', '.palette-backdrop'))

@@ -167,9 +167,12 @@ function createRenderer() {
     const rendered = defaultFence
       ? defaultFence(tokens, index, options, env, self)
       : self.renderToken(tokens, index, options)
-    return `<div class="code-frame"${lineAttr}><div class="code-toolbar"><span>${markdown.utils.escapeHtml(language)}</span><button type="button" class="copy-code" aria-label="Copy code block">Copy</button></div>${rendered}</div>`
+    return `<div class="code-frame"${lineAttr}><div class="code-toolbar"><span>${markdown.utils.escapeHtml(language)}</span><button type="button" class="copy-code" aria-label="Copy code block">Copy</button></div>${rendered.replace(/^<pre/, '<pre tabindex="0"')}</div>`
   }
   markdown.renderer.rules.fence = renderFence
+  // Wide code scrolls sideways, which must also work from the keyboard.
+  const defaultCode = markdown.renderer.rules.code_block
+  if (defaultCode) markdown.renderer.rules.code_block = (...args) => defaultCode(...args).replace(/^<pre/, '<pre tabindex="0"')
 
   return markdown
 }

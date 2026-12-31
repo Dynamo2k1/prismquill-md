@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import { afterEach, test } from 'node:test'
-import { createWorkspace, editMode, eventually, openFile } from './app.mjs'
+import { createWorkspace, editMode, eventually, kill, openFile } from './app.mjs'
 
 let workspace
 async function start(files, ...targets) {
@@ -29,7 +29,7 @@ test('unsaved edits come back after a crash', async () => {
   await page.keyboard.type('precious ')
   await page.waitForTimeout(1600)
   const closed = app.waitForEvent('close')
-  app.process().kill('SIGKILL')
+  kill(app.process())
   await closed
   assert.equal(await workspace.read('README.md'), 'Start\n')
   const again = await workspace.launch()

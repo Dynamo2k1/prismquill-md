@@ -1,11 +1,19 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { _electron } from 'playwright-core'
 
 const root = path.resolve(import.meta.dirname, '..')
 const executablePath = createRequire(import.meta.url)('electron')
+
+/** Ends the app at once, as a crash or power cut would. Windows leaves child processes running otherwise. */
+export function kill(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'])
+  else child.kill('SIGKILL')
+}
 
 /** A throwaway library and profile; nothing touches the real app's data. */
 export async function createWorkspace(files) {
@@ -34,8 +42,8 @@ export async function createWorkspace(files) {
       return { app, page }
     },
     async dispose() {
-      for (const child of running) child.kill('SIGKILL')
-      await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      for (const child of running) kill(child)
+      await fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     },
   }
 }
