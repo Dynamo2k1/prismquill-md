@@ -7,6 +7,8 @@ import { useRenderedMarkdown } from '../hooks/useRenderedMarkdown'
 import { FindBar } from './FindBar'
 import { renderMermaidBlocks } from '../lib/mermaid'
 import { markChanges } from '../lib/changes'
+import { noteName } from '../lib/noteCompletion'
+import type { LibraryFile } from '../lib/tree'
 import { permitRemoteImages } from '../lib/remoteImages'
 import { Editor, type EditorHandle } from './Editor'
 import { FormatBar } from './FormatBar'
@@ -31,6 +33,8 @@ type PreviewProps = {
   positions: Map<string, number>
   remoteImages: boolean
   onAllowRemoteImages: (always: boolean) => void
+  /** Lower-case names of all notes, to tell links that lead nowhere. */
+  noteNames: ReadonlySet<string>
 }
 
 type Anchor = { line: number; top: number }
@@ -41,7 +45,7 @@ function headingText(element: HTMLElement) {
   return clone.textContent?.trim() ?? ''
 }
 
-const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, dark, onNavigate, onHeadings, onActiveHeading, onToggleTask, onScrollLine, onCopied, positions, remoteImages, onAllowRemoteImages }, ref) {
+const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, dark, onNavigate, onHeadings, onActiveHeading, onToggleTask, onScrollLine, onCopied, positions, remoteImages, onAllowRemoteImages, noteNames }, ref) {
   const pane = useRef<HTMLElement>(null)
   const article = useRef<HTMLElement>(null)
   const headingElements = useRef<HTMLElement[]>([])
@@ -69,6 +73,16 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
     else article.current.innerHTML = html
     shownPath.current = tab.path
   }, [html, tab.path])
+
+  useLayoutEffect(() => {
+    for (const link of article.current?.querySelectorAll<HTMLElement>('.wikilink') ?? []) {
+      const name = link.dataset.wiki?.split('#', 1)[0].split('/').pop()?.trim() ?? ''
+      const missing = name !== '' && !noteNames.has(noteName(name).toLowerCase())
+      link.classList.toggle('missing', missing)
+      if (missing) link.title = 'This note does not exist yet. Click to create it.'
+      else link.removeAttribute('title')
+    }
+  }, [html, noteNames, tab.path])
 
   const changedLines = tab.changes?.lines
   useLayoutEffect(() => {
@@ -204,6 +218,8 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
     const anchor = target.closest<HTMLAnchorElement>('a[href]')
     if (!anchor) return
     event.preventDefault()
+    if (anchor.dataset.wiki) { onNavigate(`wiki:${anchor.dataset.wiki}`); return }
+    if (anchor.dataset.tag) { onNavigate(`tag:${anchor.dataset.tag}`); return }
     if (anchor.classList.contains('heading-anchor')) {
       const href = anchor.getAttribute('href') ?? ''
       await navigator.clipboard.writeText(href)
@@ -260,6 +276,9 @@ type Props = {
   onCopied: (text: string) => void
   remoteImages: boolean
   onAllowRemoteImages: (always: boolean) => void
+  /** Lower-case names of all notes, to tell links that lead nowhere. */
+  noteNames: ReadonlySet<string>
+  files: LibraryFile[]
   /** The source line at the top of the window for each open document. */
   topLines: Map<string, number>
 }
@@ -267,7 +286,7 @@ type Props = {
 /** How long a pane ignores its own scroll events after being scrolled by the other pane. */
 const SYNC_QUIET_MS = 120
 
-export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef, onChange, onCursor, onNavigate, onHeadings, onActiveHeading, onSaveImage, onCopied, remoteImages, onAllowRemoteImages, topLines }: Props) {
+export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef, onChange, onCursor, onNavigate, onHeadings, onActiveHeading, onSaveImage, onCopied, remoteImages, onAllowRemoteImages, noteNames, files, topLines }: Props) {
   const quietUntil = useRef({ editor: 0, preview: 0 })
   const split = mode === 'split'
   const positions = useRef(new Map<string, number>()).current
@@ -316,6 +335,7 @@ export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef
           value={tab.draft}
           livePaths={livePaths}
           changes={tab.changes?.lines}
+          files={files}
           onChange={onChange}
           onCursor={onCursor}
           onScrollLine={fromEditor}
@@ -335,6 +355,7 @@ export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef
           positions={positions}
           remoteImages={remoteImages}
           onAllowRemoteImages={onAllowRemoteImages}
+          noteNames={noteNames}
           onToggleTask={(line) => {
             const next = toggleTaskAtLine(tab.draft, line)
             if (next !== null) onChange(tab.path, next)

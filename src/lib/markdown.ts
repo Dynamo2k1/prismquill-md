@@ -8,7 +8,7 @@ import { full as markdownItEmoji } from 'markdown-it-emoji'
 import markdownItKatexModule from '@vscode/markdown-it-katex'
 import katex from 'katex'
 import { parseFrontMatter } from './frontMatter'
-import { hiddenComments, highlights } from './markdownSyntax'
+import { hiddenComments, highlights, tags, wikiLinks } from './markdownSyntax'
 
 type RenderEnv = { currentFile: string; remoteImages: boolean }
 
@@ -127,6 +127,8 @@ function createRenderer() {
     .use(markdownItKatex, { katex: cachedKatex as unknown as NonNullable<Parameters<typeof markdownItKatex>[1]>['katex'], throwOnError: false, enableFencedBlocks: true })
     .use(hiddenComments)
     .use(highlights)
+    .use(wikiLinks)
+    .use(tags)
     .use(callouts)
     .use(sourceLines)
 

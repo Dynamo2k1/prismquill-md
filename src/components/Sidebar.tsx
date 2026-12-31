@@ -33,6 +33,7 @@ type SidebarProps = {
   view: SidebarView
   onViewChange: (view: SidebarView) => void
   searchFocusKey: number
+  searchPreset: string | null
   searchRefreshKey: string
   onOpenSearchResult: (result: SearchResult) => void
 }
@@ -227,7 +228,7 @@ export function Sidebar(props: SidebarProps) {
         )}
       </div>
       {view === 'search' ? (
-        <SearchPanel focusKey={props.searchFocusKey} refreshKey={props.searchRefreshKey} onOpenResult={props.onOpenSearchResult} />
+        <SearchPanel focusKey={props.searchFocusKey} preset={props.searchPreset} refreshKey={props.searchRefreshKey} onOpenResult={props.onOpenSearchResult} />
       ) : (<>
       <label className="sidebar-search">
         <Search size={14} />

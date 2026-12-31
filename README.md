@@ -25,6 +25,9 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 - **Search the text of every file** in the library (`Ctrl + Shift + F`), with match case, whole word, and regular expressions
 - Create, rename, and delete files and folders from the explorer's right-click menu (deleting moves to the system trash)
 - **See what another program changed**: when an AI assistant, a script, or a sync tool edits an open file, it reloads in place, the changed parts are marked, and you can step through them or compare before and after
+- **Connect notes** with `[[wikilinks]]`: suggestions while you type, a *Linked from* list under the outline, and a click creates a missing note
+- **Rename without breaking links**: links in other documents are updated when you rename a file or folder, after asking
+- Collect documents with `#tags` or front matter `tags`; the search panel lists them all
 - **Go back in time** with local version history (Command palette → *Version history*); kept only on your computer, and you can turn it off
 - **Keep your unsaved edits** when the file changes underneath you; a banner asks which version to use, and the other one stays in the history
 - **Recover unsaved edits** after a crash, and save files in one step so they are never left half-written

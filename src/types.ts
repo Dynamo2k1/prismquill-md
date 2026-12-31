@@ -183,6 +183,8 @@ export type SearchResponse = {
   fileCount: number
 }
 
+export type Backlink = { path: string; name: string; relativePath: string; line: number; text: string }
+
 export type EntryResult = {
   library: Library
   path: string
@@ -237,7 +239,13 @@ export type PrismQuillApi = {
   searchLibrary: (request: SearchRequest) => Promise<SearchResponse>
   createFile: (parentPath: string, name: string) => Promise<EntryResult>
   createFolder: (parentPath: string, name: string) => Promise<EntryResult>
-  renameEntry: (targetPath: string, name: string) => Promise<EntryResult>
+  /** Renames a file or folder, and with updateLinks also the links to it in other documents. */
+  renameEntry: (targetPath: string, name: string, updateLinks: boolean) => Promise<EntryResult & { updated: string[]; skipped: string[] }>
+  linksToRename: (targetPath: string, name: string) => Promise<{ links: number; paths: string[] }>
+  /** Opens the note a [[wikilink]] means; null when it does not exist yet. */
+  openNote: (currentFile: string, name: string) => Promise<MarkdownDocument | null>
+  backlinks: (path: string) => Promise<Backlink[]>
+  noteTags: () => Promise<Array<{ tag: string; count: number }>>
   deleteEntry: (targetPath: string) => Promise<EntryResult>
   revealEntry: (targetPath: string) => Promise<void>
   onLibraryChanged: (callback: (change: LibraryChange) => void) => () => void

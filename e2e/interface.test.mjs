@@ -105,7 +105,7 @@ test('allowing internet images covers only the document they were allowed in', a
 })
 
 test('there are no known accessibility violations', async () => {
-  const { page } = await start({ 'README.md': '# Home\n\n> [!NOTE]\n> Text with [a link](a.md) and `code`.\n\n> [!TIP]\n> x\n\n> [!IMPORTANT]\n> x\n\n> [!WARNING]\n> x\n\n> [!CAUTION]\n> x\n\n- [ ] task\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```js\nconst a = 1 // comment\n```\n', 'a.md': '# A\n' })
+  const { page } = await start({ 'README.md': '# Home\n\n#tag [[a]] [[missing]]\n\n> [!NOTE]\n> Text with [a link](a.md) and `code`.\n\n> [!TIP]\n> x\n\n> [!IMPORTANT]\n> x\n\n> [!WARNING]\n> x\n\n> [!CAUTION]\n> x\n\n- [ ] task\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n```js\nconst a = 1 // comment\n```\n', 'a.md': '# A\n' })
   await page.evaluate(await fs.readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8'))
   // While a dialog is open, only the dialog counts: what is behind it is blurred and out of reach.
   const scan = async (label, area = 'body') => {

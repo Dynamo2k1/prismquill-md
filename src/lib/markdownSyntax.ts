@@ -55,3 +55,55 @@ export function highlights(markdown: MarkdownIt) {
     return true
   })
 }
+
+const IMAGE = /\.(?:png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i
+
+/** [[Note]], [[Note#Heading|shown text]] and ![[picture.png|300]], as in Obsidian. */
+export function wikiLinks(markdown: MarkdownIt) {
+  markdown.inline.ruler.before('link', 'wikilink', (state, silent) => {
+    const embed = state.src[state.pos] === '!'
+    const start = state.pos + (embed ? 1 : 0)
+    if (!state.src.startsWith('[[', start)) return false
+    const match = /^\[\[([^[\]\n|]{1,400})(?:\|([^[\]\n]{0,400}))?\]\](?!\()/.exec(state.src.slice(start, Math.min(state.posMax, start + 810)))
+    if (!match || state.linkLevel > 0) return false
+    const target = match[1].replace(/\\$/, '').trim()
+    if (!target) return false
+    if (!silent) {
+      if (embed && IMAGE.test(target)) {
+        const token = state.push('image', 'img', 0)
+        const label = match[2] ? `${target}|${match[2]}` : target
+        token.attrs = [['src', encodeURI(target)], ['alt', '']]
+        token.content = label
+        const text = new state.Token('text', '', 0)
+        text.content = label
+        token.children = [text]
+      } else {
+        const [note, ...heading] = target.split('#')
+        const open = state.push('link_open', 'a', 1)
+        // The address also works in exported files that sit next to each other.
+        open.attrs = [['href', `${note ? `${encodeURI(note.replace(/\.(?:md|markdown)$/i, ''))}.md` : ''}${heading.length ? `#${encodeURIComponent(heading.join('#'))}` : ''}`], ['class', 'wikilink'], ['data-wiki', target]]
+        state.push('text', '', 0).content = match[2]?.trim() || (note ? target.replaceAll('#', ' › ') : heading.join(' › '))
+        state.push('link_close', 'a', -1)
+      }
+    }
+    state.pos = start + match[0].length
+    return true
+  })
+}
+
+/** #tags, which open a search for the tag. Numbers such as #12 stay text. */
+export function tags(markdown: MarkdownIt) {
+  markdown.inline.ruler.before('emphasis', 'tag', (state, silent) => {
+    if (state.src[state.pos] !== '#' || state.linkLevel > 0 || (state.pos > 0 && !/[\s(]/.test(state.src[state.pos - 1]))) return false
+    const match = /^#([\p{L}\p{N}_][\p{L}\p{M}\p{N}_/-]{0,100})/u.exec(state.src.slice(state.pos, Math.min(state.posMax, state.pos + 120)))
+    const tag = match?.[1].replace(/[/-]+$/, '')
+    if (!tag || !/[^\d/_-]/.test(tag)) return false
+    if (!silent) {
+      state.push('link_open', 'a', 1).attrs = [['href', '#'], ['class', 'tag'], ['data-tag', tag]]
+      state.push('text', '', 0).content = `#${tag}`
+      state.push('link_close', 'a', -1)
+    }
+    state.pos += tag.length + 1
+    return true
+  })
+}

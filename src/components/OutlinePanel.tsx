@@ -5,9 +5,10 @@ type Props = {
   headings: Heading[]
   activeIndex: number
   onSelect: (heading: Heading) => void
+  children?: React.ReactNode
 }
 
-export function OutlinePanel({ headings, activeIndex, onSelect }: Props) {
+export function OutlinePanel({ headings, activeIndex, onSelect, children }: Props) {
   const minLevel = headings.reduce((min, heading) => Math.min(min, heading.level), 6)
   return (
     <aside className="outline" aria-label="Document outline">
@@ -29,6 +30,7 @@ export function OutlinePanel({ headings, activeIndex, onSelect }: Props) {
           ))}
         </nav>
       )}
+      {children}
     </aside>
   )
 }

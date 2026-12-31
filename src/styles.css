@@ -685,6 +685,27 @@ kbd {
 .markdown-body .remote-image { padding: .1em .5em; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--text-2); font-size: .88em; }
 .markdown-body mark { padding: .05em .2em; border-radius: 3px; color: inherit; background: color-mix(in srgb, var(--warning) 34%, transparent); }
 
+.markdown-body a.wikilink.missing { color: var(--text-2); text-decoration: underline dashed; }
+.markdown-body a.tag { padding: .05em .45em; border-radius: 99px; color: var(--accent-strong); background: var(--accent-soft); font-size: .9em; text-decoration: none; }
+.backlinks { max-height: 45%; flex: 0 0 auto; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.backlinks .panel-title { width: 100%; border: 0; background: transparent; cursor: pointer; }
+.backlinks .panel-title .chevron { margin-left: auto; }
+.backlinks .outline-empty { padding-bottom: 14px; }
+.backlink-list { min-height: 0; padding: 0 8px 12px; overflow: auto; }
+.backlink { width: 100%; padding: 6px 8px; display: block; border: 0; border-radius: 5px; color: var(--text-1); background: transparent; font-size: 12px; text-align: left; cursor: pointer; }
+.backlink:hover { background: var(--surface-hover); }
+.backlink span, .backlink small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backlink small { margin-top: 2px; color: var(--text-3); font-size: 11px; }
+.tag-list { padding: 4px 14px 16px; overflow: auto; }
+.tag-list h3 { margin: 6px 0 8px; color: var(--text-3); font-size: 11.5px; font-weight: 600; }
+.tag-list button { margin: 0 4px 6px 0; padding: 3px 9px; border: 0; border-radius: 99px; color: var(--accent-strong); background: var(--accent-soft); font-size: 12px; cursor: pointer; }
+.tag-list button span { color: var(--text-2); }
+.cm-tooltip.cm-tooltip-autocomplete { overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-2); box-shadow: var(--shadow-md); }
+.cm-tooltip.cm-tooltip-autocomplete > ul { font-family: var(--font-ui); font-size: 12.5px; }
+.cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 4px 10px; }
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { color: var(--text-1); background: var(--accent-soft); }
+.cm-tooltip .cm-completionDetail { color: var(--text-2); font-style: normal; }
+
 .changes-bar { min-height: 36px; padding: 5px 12px; display: flex; flex: 0 0 auto; align-items: center; gap: 6px; border-bottom: 1px solid color-mix(in srgb, var(--mint) 35%, var(--border)); background: color-mix(in srgb, var(--mint) 9%, var(--surface-1)); font-size: 12.5px; }
 .changes-bar > svg { flex: 0 0 auto; color: var(--mint); }
 .changes-bar > span { min-width: 0; margin-left: 4px; flex: 1; }

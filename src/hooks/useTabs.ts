@@ -298,6 +298,15 @@ export function useTabs(notify: Notify) {
     for (const path of updates.keys()) forgetDraft(path)
   }, [forgetDraft, setActivePath, setTabs])
 
+  /** Loads files the app itself just changed, without marking the change. */
+  const adopt = useCallback(async (paths: string[]) => {
+    for (const path of paths) {
+      if (!tabsRef.current.some((tab) => tab.path === path && !isDirty(tab))) continue
+      const document = await window.prismquill.readDocument(path).catch(() => null)
+      if (document) patchTab(path, (tab) => isDirty(tab) ? {} : { ...document, draft: document.content, external: undefined, changes: undefined })
+    }
+  }, [patchTab])
+
   /** Closes tabs for files that no longer exist, without asking. */
   const dropPaths = useCallback((predicate: (path: string) => boolean) => {
     const paths = new Set(tabsRef.current.filter((tab) => predicate(tab.path)).map((tab) => tab.path))
@@ -398,5 +407,7 @@ export function useTabs(notify: Notify) {
     renamePath,
     dropPaths,
     settle,
+    adopt,
+    save,
   }
 }

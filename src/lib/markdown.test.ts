@@ -125,4 +125,15 @@ describe('renderMarkdown', () => {
     expect(html).toMatch(/alt="Map"[^>]*width="300"[^>]*height="200"/)
     expect(html).toMatch(/alt="Plan 9"/)
   })
+
+  it('renders wikilinks and tags, but not in code or numbers', () => {
+    const html = renderMarkdown('[[My Note#Part|shown]] [[Other]] #tag/sub #12 a#b `[[x]] #y`\n\n[[1]](https://a.b) ![[pic.png|200]]\n\n| [[A\\|b]] |\n|---|\n', '/x.md')
+    expect(html).toContain('<a href="My%20Note.md#Part" class="wikilink" data-wiki="My Note#Part">shown</a>')
+    expect(html).toContain('data-wiki="Other">Other</a>')
+    expect(html).toContain('data-tag="tag/sub">#tag/sub</a>')
+    expect(html).toContain('#12 a#b <code>[[x]] #y</code>')
+    expect(html).toContain('href="https://a.b"')
+    expect(html).toMatch(/<img[^>]*src="prismquill:[^>]*width="200"/)
+    expect(html).toContain('data-wiki="A">b</a>')
+  })
 })

@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
+import { autocompletion, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
@@ -9,6 +10,8 @@ import { Decoration, drawSelection, EditorView, type DecorationSet, highlightAct
 import { tags } from '@lezer/highlight'
 import type { CursorPosition } from '../types'
 import type { LineChange } from '../lib/changes'
+import { completeNotes } from '../lib/noteCompletion'
+import type { LibraryFile } from '../lib/tree'
 import { linkPaste, runFormat, type FormatCommand } from '../lib/editorCommands'
 
 export type EditorHandle = {
@@ -27,6 +30,8 @@ type Props = {
   livePaths: string[]
   /** Lines another program changed. */
   changes?: LineChange[]
+  /** Notes to suggest while a link is typed. */
+  files: LibraryFile[]
   onChange: (path: string, value: string) => void
   onCursor: (position: CursorPosition) => void
   /** Reports the fractional 1-based source line at the top of the viewport while scrolling. */
@@ -145,14 +150,14 @@ function cursorOf(state: EditorState): CursorPosition {
   return { line: line.number, column: head - line.from + 1 }
 }
 
-export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, value, livePaths, changes, onChange, onCursor, onScrollLine, onSaveImage }, ref) {
+export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, value, livePaths, changes, files, onChange, onCursor, onScrollLine, onSaveImage }, ref) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const states = useRef(new Map<string, { state: EditorState; scrollTop: number }>())
   const currentPath = useRef(path)
   const lastEmitted = useRef(value)
-  const callbacks = useRef({ onChange, onCursor, onScrollLine, onSaveImage })
-  callbacks.current = { onChange, onCursor, onScrollLine, onSaveImage }
+  const callbacks = useRef({ onChange, onCursor, onScrollLine, onSaveImage, files })
+  callbacks.current = { onChange, onCursor, onScrollLine, onSaveImage, files }
 
   async function insertImages(editor: EditorView, files: File[], at?: number) {
     const save = callbacks.current.onSaveImage
@@ -190,6 +195,10 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
       syntaxHighlighting(prismHighlight),
       prismTheme,
       changeMarks,
+      autocompletion({
+        icons: false,
+        override: [completeNotes(() => currentPath.current, () => callbacks.current.files, () => window.prismquill.noteTags().then((list) => list.map(({ tag }) => tag), () => []))],
+      }),
       placeholder('Start writing Markdown…'),
       EditorView.domEventHandlers({
         paste(event, editor) {
@@ -216,6 +225,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
         },
       }),
       keymap.of([
+        ...completionKeymap,
         { key: 'Mod-b', run: (editor) => runFormat(editor, 'bold') },
         { key: 'Mod-i', run: (editor) => runFormat(editor, 'italic') },
         { key: 'Mod-k', run: (editor) => runFormat(editor, 'link') },

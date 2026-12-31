@@ -40,7 +40,11 @@ contextBridge.exposeInMainWorld('prismquill', {
   searchLibrary: (request) => ipcRenderer.invoke('library:search', request),
   createFile: (parentPath, name) => ipcRenderer.invoke('file:create', parentPath, name),
   createFolder: (parentPath, name) => ipcRenderer.invoke('folder:create', parentPath, name),
-  renameEntry: (targetPath, name) => ipcRenderer.invoke('file:rename', targetPath, name),
+  renameEntry: (targetPath, name, updateLinks) => ipcRenderer.invoke('file:rename', targetPath, name, updateLinks),
+  linksToRename: (targetPath, name) => ipcRenderer.invoke('file:rename-links', targetPath, name),
+  openNote: (currentFile, name) => ipcRenderer.invoke('note:open', currentFile, name),
+  backlinks: (path) => ipcRenderer.invoke('note:backlinks', path),
+  noteTags: () => ipcRenderer.invoke('note:tags'),
   deleteEntry: (targetPath) => ipcRenderer.invoke('file:delete', targetPath),
   revealEntry: (targetPath) => ipcRenderer.invoke('file:reveal', targetPath),
   onLibraryChanged: (callback) => {

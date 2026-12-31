@@ -7,6 +7,8 @@ import type { SearchResponse, SearchResult } from '../types'
 type Props = {
   /** Bumped by Ctrl+Shift+F so the input regains focus even when the panel is already open. */
   focusKey: number
+  /** Search text given with the last focusKey, such as a tag that was clicked. */
+  preset: string | null
   /** Changes whenever the library or saved files change, so results refresh. */
   refreshKey: string
   onOpenResult: (result: SearchResult) => void
@@ -21,7 +23,7 @@ function Snippet({ result }: { result: SearchResult }) {
   return <span className="search-snippet">{before.trimStart()}<mark>{match}</mark>{after}</span>
 }
 
-export function SearchPanel({ focusKey, refreshKey, onOpenResult }: Props) {
+export function SearchPanel({ focusKey, preset, refreshKey, onOpenResult }: Props) {
   const [query, setQuery] = useState('')
   const [options, setOptions] = useState<Options>({ caseSensitive: false, wholeWord: false, regex: false })
   const [response, setResponse] = useState<SearchResponse | null>(null)
@@ -32,7 +34,19 @@ export function SearchPanel({ focusKey, refreshKey, onOpenResult }: Props) {
   const tree = useRef<HTMLDivElement>(null)
   useTreeTabStop(tree)
 
-  useEffect(() => { input.current?.focus(); input.current?.select() }, [focusKey])
+  const [tags, setTags] = useState<Array<{ tag: string; count: number }>>([])
+  useEffect(() => {
+    if (preset !== null) { setQuery(preset); setOptions({ caseSensitive: false, wholeWord: false, regex: false }) }
+    input.current?.focus()
+    input.current?.select()
+  }, [focusKey, preset])
+  const idle = !query.trim()
+  useEffect(() => {
+    if (!idle) return
+    let cancelled = false
+    window.prismquill.noteTags().then((list) => { if (!cancelled) setTags(list) }, () => undefined)
+    return () => { cancelled = true }
+  }, [idle, refreshKey])
 
   useEffect(() => {
     if (!query.trim()) {
@@ -94,6 +108,12 @@ export function SearchPanel({ focusKey, refreshKey, onOpenResult }: Props) {
           : response ? `${response.results.length.toLocaleString()}${response.truncated ? '+' : ''} result${response.results.length === 1 ? '' : 's'} in ${response.fileCount} file${response.fileCount === 1 ? '' : 's'}`
           : 'Search the text of every Markdown file in the library.'}
       </div>
+      {idle && tags.length > 0 && (
+        <section className="tag-list" aria-label="Tags">
+          <h3>Tags</h3>
+          {tags.slice(0, 200).map(({ tag, count }) => <button key={tag} onClick={() => setQuery(`#${tag}`)}>#{tag} <span>{count}</span></button>)}
+        </section>
+      )}
       <div className="search-results" role="tree" aria-label="Search results" ref={tree} onKeyDown={treeKeyDown}>
         {groups.map(([path, results]) => {
           const open = !collapsed.has(path)

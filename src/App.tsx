@@ -3,6 +3,7 @@ import { Copy, FilePlus2, FileQuestion, FolderPlus, FolderSearch, Pencil, Search
 import { DocumentPane, type PreviewHandle } from './components/DocumentPane'
 import type { EditorHandle } from './components/Editor'
 import { EmptyState } from './components/EmptyState'
+import { BacklinksPanel } from './components/BacklinksPanel'
 import { OutlinePanel } from './components/OutlinePanel'
 import { QuickOpen, type PaletteCommand } from './components/QuickOpen'
 import { Sidebar, type ExplorerTarget, type SidebarView } from './components/Sidebar'
@@ -21,6 +22,8 @@ import { isDirty, useTabs } from './hooks/useTabs'
 import { useLibrary } from './hooks/useLibrary'
 import { errorMessage } from './lib/errors'
 import { collectCss, renderForExport } from './lib/exportDocument'
+import { slugify } from './lib/markdown'
+import { noteName } from './lib/noteCompletion'
 import { extractHeadings, headingIndexAtLine } from './lib/outline'
 import { findNode, findRootFor, isWithinRoot, libraryFiles, preferredDocument } from './lib/tree'
 import type { CursorPosition, Heading, LibraryRoot, MenuAction, OpenResult, SearchResult, TreeNode, ViewMode } from './types'
@@ -101,6 +104,7 @@ export default function App() {
   const [palette, setPalette] = useState<string | null>(null)
   const [sidebarView, setSidebarView] = useState<SidebarView>('explorer')
   const [searchFocusKey, setSearchFocusKey] = useState(0)
+  const [searchPreset, setSearchPreset] = useState<string | null>(null)
   const [libraryVersion, setLibraryVersion] = useState(0)
   const [focusMode, setFocusMode] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -124,6 +128,7 @@ export default function App() {
   const anyDirty = tabs.tabs.some(isDirty)
   const activeRoot = activeTab ? findRootFor(library.roots, activeTab.path) : null
   const files = useMemo(() => libraryFiles(library.roots), [library.roots])
+  const noteNames = useMemo(() => new Set(files.map((file) => noteName(file.name).toLowerCase())), [files])
   const livePaths = useMemo(() => tabs.tabs.map((tab) => tab.path), [tabs.tabs])
   const savedKey = useMemo(() => tabs.tabs.map((tab) => tab.mtimeMs).join(','), [tabs.tabs])
 
@@ -292,6 +297,29 @@ export default function App() {
       try { await window.prismquill.openExternal(href) } catch (error) { notify('error', errorMessage(error, 'Could not open link.')) }
       return
     }
+    if (href.startsWith('tag:')) {
+      setSidebarOpen(true)
+      setSidebarView('search')
+      setSearchPreset(`#${href.slice(4)}`)
+      setSearchFocusKey((current) => current + 1)
+      return
+    }
+    if (href.startsWith('wiki:')) {
+      const [name, ...heading] = href.slice(5).split('#')
+      const scroll = () => { if (heading.length > 0) window.setTimeout(() => previewRef.current?.scrollToId(slugify(heading.at(-1)!), false), 80) }
+      try {
+        rememberPlace()
+        if (!name.trim()) { scroll(); return }
+        const document = await window.prismquill.openNote(activeTab.path, name)
+        if (document) { insertDocument(document, true); scroll(); return }
+        const title = name.trim().split('/').pop()!
+        if (!window.confirm(`“${title}” does not exist yet. Create it next to this document?`)) return
+        const created = await window.prismquill.createFile(parentDirectory(activeTab.path), noteName(title))
+        setLibrary(created.library)
+        await openPath(created.path, { preview: false })
+      } catch (error) { notify('error', errorMessage(error, 'Could not open the note.')) }
+      return
+    }
     try {
       rememberPlace()
       insertDocument(await window.prismquill.openRelative(activeTab.path, href), true)
@@ -300,7 +328,7 @@ export default function App() {
     } catch (error) {
       notify('error', errorMessage(error, 'Could not open linked document.'))
     }
-  }, [activeTab, insertDocument, notify, rememberPlace])
+  }, [activeTab, insertDocument, notify, openPath, rememberPlace, setLibrary])
 
   const setMode = useCallback((next: ViewMode) => {
     setModeState(next)
@@ -331,6 +359,7 @@ export default function App() {
     setFocusMode(false)
     setSidebarOpen(true)
     setSidebarView('search')
+    setSearchPreset(null)
     setSearchFocusKey((current) => current + 1)
   }, [])
 
@@ -360,7 +389,7 @@ export default function App() {
     await openPath(target.path, { preview: true })
   }, [activeTab, jumpToLine, openPath, topLines])
 
-  const openSearchResult = useCallback(async (result: SearchResult) => {
+  const openSearchResult = useCallback(async (result: Pick<SearchResult, 'path' | 'line'>) => {
     rememberPlace()
     if (activeTab?.path === result.path) {
       jumpToLine(result.line)
@@ -405,7 +434,7 @@ export default function App() {
     })
   }, [defaultFolder, mode, notify, openPath, setLibrary, setMode])
 
-  const { renamePath, dropPaths, settle } = tabs
+  const { renamePath, dropPaths, settle, adopt, save: saveTab, tabs: openTabs } = tabs
   const renameEntry = useCallback((target: string) => {
     const name = target.split(/[\\/]/).pop() ?? ''
     setDialog({
@@ -417,16 +446,23 @@ export default function App() {
       submit: async (next) => {
         try {
           await settle(target)
-          const result = await window.prismquill.renameEntry(target, next)
+          const { links, paths } = await window.prismquill.linksToRename(target, next)
+          const unsaved = paths.filter((path) => openTabs.some((tab) => tab.path === path && isDirty(tab)))
+          const update = links > 0 && window.confirm(`Update ${links} link${links === 1 ? '' : 's'} in ${paths.length} document${paths.length === 1 ? '' : 's'} so ${links === 1 ? 'it keeps' : 'they keep'} working?${unsaved.length > 0 ? ' Your unsaved edits in those documents will be saved first.' : ''}`)
+          if (update) for (const path of unsaved) if (!await saveTab(path)) return
+          const result = await window.prismquill.renameEntry(target, next, update)
           setLibrary(result.library)
           setDialog(null)
           await renamePath(target, result.path)
+          await adopt(result.updated)
+          if (result.skipped.length > 0) notify('error', `Links could not be updated in ${result.skipped.join(', ')}.`)
+          else if (update) notify('success', `Updated ${links} link${links === 1 ? '' : 's'}`)
         } catch (error) {
           notify('error', errorMessage(error, 'Could not rename it.'))
         }
       },
     })
-  }, [notify, renamePath, setLibrary, settle])
+  }, [adopt, notify, openTabs, renamePath, saveTab, setLibrary, settle])
 
   const deleteEntry = useCallback(async (target: string, kind: 'file' | 'directory') => {
     const name = target.split(/[\\/]/).pop() ?? target
@@ -700,6 +736,7 @@ export default function App() {
               view={sidebarView}
               onViewChange={(view) => { setSidebarView(view); if (view === 'search') setSearchFocusKey((current) => current + 1) }}
               searchFocusKey={searchFocusKey}
+              searchPreset={searchPreset}
               searchRefreshKey={`${libraryVersion}:${savedKey}`}
               onOpenSearchResult={(result) => void openSearchResult(result)}
             />
@@ -747,9 +784,13 @@ export default function App() {
                     remoteImages={remoteImages || remoteImagePaths.has(activeTab.path)}
                     onAllowRemoteImages={allowRemoteImages}
                     topLines={topLines}
+                    noteNames={noteNames}
+                    files={files}
                   />
                   </ErrorBoundary>
-                  {showOutline && <OutlinePanel headings={headings} activeIndex={activeHeading} onSelect={selectHeading} />}
+                  {showOutline && <OutlinePanel headings={headings} activeIndex={activeHeading} onSelect={selectHeading}>
+                    <BacklinksPanel path={activeTab.path} refreshKey={`${libraryVersion}:${savedKey}`} onOpen={(link) => void openSearchResult(link)} />
+                  </OutlinePanel>}
                 </div>
                 {!focusMode && (
                   <StatusBar

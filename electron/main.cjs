@@ -6,6 +6,8 @@ const path = require('node:path')
 const { pathToFileURL, fileURLToPath } = require('node:url')
 const { pickEvictableRoot, validateEntryName, withMarkdownExtension, assetFileName } = require('./library-utils.cjs')
 const { readText, saveText, writeFileAtomic, createQueue } = require('./document-io.cjs')
+const { createNoteIndex } = require('./note-index.cjs')
+const { createResolver } = require('./links.cjs')
 const { createHistory } = require('./history.cjs')
 const { createDraftStore } = require('./drafts.cjs')
 const { createSearcher } = require('./search.cjs')
@@ -91,6 +93,12 @@ async function recordVersion(documentPath, content, source) {
   if (!historyEnabled || typeof content !== 'string') return
   await documentHistory().record(documentPath, content, source).catch((error) => console.error('Could not keep a version:', error.message))
 }
+
+const folderOf = (filePath) => {
+  const root = rootContaining(filePath)
+  return root?.kind === 'directory' ? root.rootPath : null
+}
+const noteIndex = createNoteIndex({ readText, rootOf: folderOf })
 
 function drafts() {
   draftStore ??= createDraftStore(path.join(app.getPath('userData'), 'drafts'))
@@ -681,7 +689,8 @@ async function createEntry(parentPath, name, kind) {
   return { library: await rescanRootFor(target), path: target }
 }
 
-async function renameEntry(targetPath, name) {
+/** Checks a new name and returns where the entry would go. */
+async function renameTarget(targetPath, name) {
   const canonical = await assertAllowed(targetPath)
   const root = rootContaining(canonical)
   if (root.rootPath === canonical) throw new Error('Rename library folders and files from your file manager.')
@@ -692,13 +701,58 @@ async function renameEntry(targetPath, name) {
     next = withMarkdownExtension(next)
   }
   const target = path.join(path.dirname(canonical), next)
-  if (target === canonical) return { library: serializeLibrary(), path: canonical }
   // On a case-insensitive disk, changing only the case finds the same file; anything else is taken.
   const taken = await fs.lstat(target).catch(() => null)
   if (taken && !(taken.ino === stat.ino && taken.dev === stat.dev && target.toLowerCase() === canonical.toLowerCase())) throw new Error(`${next} already exists.`)
+  return { canonical, target }
+}
+
+/** Tells how many links in which files a rename would break. */
+async function linksToRename(targetPath, name) {
+  const { canonical, target } = await renameTarget(targetPath, name)
+  if (target === canonical) return { links: 0, paths: [] }
+  const { plan } = await noteIndex.planRename(libraryFilePaths(), canonical, target)
+  return { links: [...plan.values()].reduce((sum, { links }) => sum + links, 0), paths: [...plan.keys()] }
+}
+
+async function renameEntry(targetPath, name, updateLinks) {
+  const { canonical, target } = await renameTarget(targetPath, name)
+  if (target === canonical) return { library: serializeLibrary(), path: canonical, updated: [], skipped: [] }
+  const { plan, texts } = updateLinks ? await noteIndex.planRename(libraryFilePaths(), canonical, target) : { plan: new Map(), texts: new Map() }
   await fs.rename(canonical, target)
   await documentHistory().move(canonical, target).catch(() => {})
-  return { library: await rescanRootFor(target), path: target }
+  const updated = []
+  const skipped = []
+  for (const [oldPath, { content }] of plan) {
+    const file = oldPath === canonical || oldPath.startsWith(canonical + path.sep) ? target + oldPath.slice(canonical.length) : oldPath
+    try {
+      await enqueueWrite(file, async () => {
+        const current = await readText(file)
+        // Someone wrote to it in the last moment; their version matters more than the link.
+        if (current.content !== texts.get(oldPath)) throw new Error('changed')
+        const saved = await saveText(file, content, { fallback: { encoding: current.encoding, eol: current.eol }, convertToUtf8: false })
+        if (saved.unencodable) throw new Error('unencodable')
+        await recordVersion(file, current.content, 'before')
+        await recordVersion(file, content, 'saved')
+      })
+      updated.push(file)
+    } catch { skipped.push(path.basename(file)) }
+  }
+  return { library: await rescanRootFor(target), path: target, updated, skipped }
+}
+
+/** Opens the note a [[wikilink]] means, or tells that there is none yet. */
+async function openNote(currentFile, name) {
+  const current = await assertAllowed(currentFile)
+  if (typeof name !== 'string') throw new Error('Invalid link.')
+  const found = createResolver(libraryFilePaths(), folderOf).wiki(current, name.trim())
+  return found ? readDocument(found) : null
+}
+
+async function listBacklinks(filePath) {
+  const target = await assertAllowed(filePath)
+  const links = await noteIndex.backlinks(libraryFilePaths(), target)
+  return links.map((link) => ({ ...link, name: path.basename(link.path), relativePath: relativeToRoot(link.path) }))
 }
 
 async function deleteEntry(targetPath) {
@@ -1159,7 +1213,11 @@ handle('asset:save', (_event, currentFile, bytes, extension) => saveAsset(curren
 handle('library:search', (_event, request) => searchLibrary(request))
 handle('file:create', (_event, parentPath, name) => createEntry(parentPath, name, 'file'))
 handle('folder:create', (_event, parentPath, name) => createEntry(parentPath, name, 'directory'))
-handle('file:rename', (_event, targetPath, name) => renameEntry(targetPath, name))
+handle('file:rename', (_event, targetPath, name, updateLinks) => renameEntry(targetPath, name, updateLinks === true))
+handle('file:rename-links', (_event, targetPath, name) => linksToRename(targetPath, name))
+handle('note:open', (_event, currentFile, name) => openNote(currentFile, name))
+handle('note:backlinks', (_event, filePath) => listBacklinks(filePath))
+handle('note:tags', () => noteIndex.tags(libraryFilePaths()))
 handle('file:delete', (_event, targetPath) => deleteEntry(targetPath))
 handle('file:reveal', async (_event, targetPath) => { shell.showItemInFolder(await assertAllowed(targetPath)) })
 handle('document:stat', async (_event, filePath) => {
@@ -1195,6 +1253,9 @@ else {
     protocol.handle('prismquill', handleAssetRequest)
     installMenu()
     restrictSession()
+    const pruneHistory = () => documentHistory().prune().catch(() => {})
+    void pruneHistory()
+    setInterval(pruneHistory, 86_400_000).unref()
     const [first, ...others] = findCliTargets(process.argv)
     pendingOpenPath = pendingOpenPath || first
     for (const target of others) pendingExternalOpens.add(target)
