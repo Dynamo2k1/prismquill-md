@@ -28,6 +28,7 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 - **Connect notes** with `[[wikilinks]]`: suggestions while you type, a *Linked from* list under the outline, and a click creates a missing note
 - **Rename without breaking links**: links in other documents are updated when you rename a file or folder, after asking
 - Collect documents with `#tags` or front matter `tags`; the search panel lists them all
+- **Replace in all files** with a preview of every change, files you can leave out, and one-click undo
 - **Go back in time** with local version history (Command palette → *Version history*); kept only on your computer, and you can turn it off
 - **Keep your unsaved edits** when the file changes underneath you; a banner asks which version to use, and the other one stays in the history
 - **Recover unsaved edits** after a crash, and save files in one step so they are never left half-written

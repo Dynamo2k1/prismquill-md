@@ -50,6 +50,7 @@ let sessionTimer = null
 let sessionState = { tabs: [], activePath: null }
 const pendingExternalOpens = new Set()
 const enqueueWrite = createQueue()
+const planChanges = createSearcher({ maxFileBytes: MAX_SEARCH_FILE_BYTES, maxResults: MAX_SEARCH_RESULTS, timeoutMs: 30_000 })
 const runSearch = createSearcher({ maxFileBytes: MAX_SEARCH_FILE_BYTES, maxResults: MAX_SEARCH_RESULTS })
 let draftStore = null
 let discardingDrafts = false
@@ -715,6 +716,18 @@ async function linksToRename(targetPath, name) {
   return { links: [...plan.values()].reduce((sum, { links }) => sum + links, 0), paths: [...plan.keys()] }
 }
 
+/** Changes a file for the user, unless someone else wrote to it since it was read. */
+function rewriteFile(file, expected, content) {
+  return enqueueWrite(file, async () => {
+    const current = await readText(file)
+    if (current.content !== expected) throw new Error('changed')
+    const saved = await saveText(file, content, { fallback: { encoding: current.encoding, eol: current.eol }, convertToUtf8: false })
+    if (saved.unencodable) throw new Error('unencodable')
+    await recordVersion(file, current.content, 'before')
+    await recordVersion(file, content, 'saved')
+  })
+}
+
 async function renameEntry(targetPath, name, updateLinks) {
   const { canonical, target } = await renameTarget(targetPath, name)
   if (target === canonical) return { library: serializeLibrary(), path: canonical, updated: [], skipped: [] }
@@ -726,15 +739,7 @@ async function renameEntry(targetPath, name, updateLinks) {
   for (const [oldPath, { content }] of plan) {
     const file = oldPath === canonical || oldPath.startsWith(canonical + path.sep) ? target + oldPath.slice(canonical.length) : oldPath
     try {
-      await enqueueWrite(file, async () => {
-        const current = await readText(file)
-        // Someone wrote to it in the last moment; their version matters more than the link.
-        if (current.content !== texts.get(oldPath)) throw new Error('changed')
-        const saved = await saveText(file, content, { fallback: { encoding: current.encoding, eol: current.eol }, convertToUtf8: false })
-        if (saved.unencodable) throw new Error('unencodable')
-        await recordVersion(file, current.content, 'before')
-        await recordVersion(file, content, 'saved')
-      })
+      await rewriteFile(file, texts.get(oldPath), content)
       updated.push(file)
     } catch { skipped.push(path.basename(file)) }
   }
@@ -787,6 +792,52 @@ function searchLibrary(request) {
     rootName: rootContaining(filePath)?.name ?? '',
   }))
   return runSearch(files, request)
+}
+
+/* ───────────────────────── Replace in files ───────────────────────── */
+
+/** The files changed by the last replace, so it can be undone. */
+let lastReplace = []
+
+async function changesFor(request, include) {
+  if (typeof request?.replacement !== 'string') throw new Error('Invalid replacement.')
+  const files = libraryFilePaths().filter(include).map((filePath) => ({ path: filePath }))
+  return (await planChanges(files, request, true)).changes
+}
+
+async function planReplace(request, excluded) {
+  const left = new Set(Array.isArray(excluded) ? excluded : [])
+  const changes = await changesFor(request, (filePath) => !left.has(filePath))
+  return { count: changes.reduce((sum, { count }) => sum + count, 0), paths: changes.map((change) => change.path) }
+}
+
+async function applyChanges(changes) {
+  const result = { count: 0, updated: [], skipped: [] }
+  const written = []
+  for (const change of changes) {
+    try {
+      if (!rootContaining(change.path)) throw new Error('closed')
+      await rewriteFile(change.path, change.before, change.after)
+      written.push(change)
+      result.updated.push(change.path)
+      result.count += change.count
+    } catch { result.skipped.push(path.basename(change.path)) }
+  }
+  return { result, written }
+}
+
+/** Replaces in the files the user agreed to, and nowhere else. */
+async function applyReplace(request, paths) {
+  const agreed = new Set(Array.isArray(paths) ? paths : [])
+  const { result, written } = await applyChanges(await changesFor(request, (filePath) => agreed.has(filePath)))
+  if (written.length > 0) lastReplace = written
+  return result
+}
+
+async function undoReplace() {
+  const changes = lastReplace.map((change) => ({ ...change, before: change.after, after: change.before }))
+  lastReplace = []
+  return (await applyChanges(changes)).result
 }
 
 /* ───────────────────────── Export ───────────────────────── */
@@ -1211,6 +1262,9 @@ handle('tour:open', async () => {
 handle('document:export', (_event, request) => exportDocument(request))
 handle('asset:save', (_event, currentFile, bytes, extension) => saveAsset(currentFile, bytes, extension))
 handle('library:search', (_event, request) => searchLibrary(request))
+handle('replace:plan', (_event, request, excluded) => planReplace(request, excluded))
+handle('replace:apply', (_event, request, paths) => applyReplace(request, paths))
+handle('replace:undo', () => undoReplace())
 handle('file:create', (_event, parentPath, name) => createEntry(parentPath, name, 'file'))
 handle('folder:create', (_event, parentPath, name) => createEntry(parentPath, name, 'directory'))
 handle('file:rename', (_event, targetPath, name, updateLinks) => renameEntry(targetPath, name, updateLinks === true))
@@ -1280,7 +1334,8 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 
 let shutdownDone = false
 async function finishBeforeQuit() {
-  if (sessionTimer) await flushSession()
+  // Always: this also waits for a write that is still under way.
+  await flushSession()
   if (discardingDrafts) for (const draft of await drafts().list()) await drafts().remove(draft.path)
 }
 // Runs after every window has agreed to close.

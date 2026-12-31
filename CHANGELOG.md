@@ -18,6 +18,7 @@
 - Links are updated when a file or folder is renamed
 
 ### Reading and writing
+- Replace in all files, with a preview and undo
 - Find in the preview, back and forward, and the same place kept between Edit, Split and Preview
 - Settings for theme, fonts, page width, spacing and your own CSS; optional spell check
 - Highlights, image sizes, hidden comments, and heading links that match GitHub

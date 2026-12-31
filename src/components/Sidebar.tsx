@@ -1,6 +1,6 @@
 import { ChevronRight, FilePlus2, FileText, Files, Folder, FolderOpen, FolderPlus, RefreshCw, Search, SquarePen, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Library, LibraryRoot, SearchResult, TreeNode } from '../types'
+import type { Library, LibraryRoot, ReplaceResult, SearchRequest, SearchResult, TreeNode } from '../types'
 import { filterTree } from '../lib/tree'
 import { chooseWithArrows, treeKeyDown, useTreeTabStop } from '../lib/focus'
 import { SearchPanel } from './SearchPanel'
@@ -36,6 +36,8 @@ type SidebarProps = {
   searchPreset: string | null
   searchRefreshKey: string
   onOpenSearchResult: (result: SearchResult) => void
+  onReplace: (request: SearchRequest, excluded: string[]) => Promise<ReplaceResult | null>
+  onUndoReplace: () => Promise<ReplaceResult | null>
 }
 
 const INDENT = 14
@@ -228,7 +230,7 @@ export function Sidebar(props: SidebarProps) {
         )}
       </div>
       {view === 'search' ? (
-        <SearchPanel focusKey={props.searchFocusKey} preset={props.searchPreset} refreshKey={props.searchRefreshKey} onOpenResult={props.onOpenSearchResult} />
+        <SearchPanel focusKey={props.searchFocusKey} preset={props.searchPreset} refreshKey={props.searchRefreshKey} onOpenResult={props.onOpenSearchResult} onReplace={props.onReplace} onUndoReplace={props.onUndoReplace} />
       ) : (<>
       <label className="sidebar-search">
         <Search size={14} />

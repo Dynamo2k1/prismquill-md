@@ -163,6 +163,8 @@ export type SearchRequest = {
   caseSensitive?: boolean
   wholeWord?: boolean
   regex?: boolean
+  /** Text to put in place of each match; results then show it. */
+  replacement?: string
 }
 
 export type SearchResult = {
@@ -173,6 +175,9 @@ export type SearchResult = {
   line: number
   column: number
   text: string
+  replacement?: string
+  /** Further matches on the same line, counted for a replace. */
+  more?: number
   matchStart: number
   matchLength: number
 }
@@ -182,6 +187,8 @@ export type SearchResponse = {
   truncated: boolean
   fileCount: number
 }
+
+export type ReplaceResult = { count: number; updated: string[]; skipped: string[] }
 
 export type Backlink = { path: string; name: string; relativePath: string; line: number; text: string }
 
@@ -237,6 +244,11 @@ export type PrismQuillApi = {
   saveAsset: (currentFile: string, bytes: Uint8Array, extension: string) => Promise<string>
   statDocument: (filePath: string) => Promise<{ exists: boolean; mtimeMs: number }>
   searchLibrary: (request: SearchRequest) => Promise<SearchResponse>
+  /** Counts what a replace would change, without changing anything. */
+  planReplace: (request: SearchRequest, excluded: string[]) => Promise<{ count: number; paths: string[] }>
+  applyReplace: (request: SearchRequest, paths: string[]) => Promise<ReplaceResult>
+  /** Takes back the last replace in every file that was not changed since. */
+  undoReplace: () => Promise<ReplaceResult>
   createFile: (parentPath: string, name: string) => Promise<EntryResult>
   createFolder: (parentPath: string, name: string) => Promise<EntryResult>
   /** Renames a file or folder, and with updateLinks also the links to it in other documents. */

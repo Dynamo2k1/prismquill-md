@@ -26,7 +26,7 @@ import { slugify } from './lib/markdown'
 import { noteName } from './lib/noteCompletion'
 import { extractHeadings, headingIndexAtLine } from './lib/outline'
 import { findNode, findRootFor, isWithinRoot, libraryFiles, preferredDocument } from './lib/tree'
-import type { CursorPosition, Heading, LibraryRoot, MenuAction, OpenResult, SearchResult, TreeNode, ViewMode } from './types'
+import type { CursorPosition, Heading, LibraryRoot, MenuAction, OpenResult, SearchRequest, SearchResult, TreeNode, ViewMode } from './types'
 
 function stored(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
@@ -464,6 +464,29 @@ export default function App() {
     })
   }, [adopt, notify, openTabs, renamePath, saveTab, setLibrary, settle])
 
+
+  const replaceInFiles = useCallback(async (request: SearchRequest, excluded: string[]) => {
+    try {
+      const { count, paths } = await window.prismquill.planReplace(request, excluded)
+      if (count === 0) { notify('error', 'There is nothing to replace.'); return null }
+      const unsaved = paths.filter((path) => openTabs.some((tab) => tab.path === path && isDirty(tab)))
+      const target = request.replacement ? `with “${request.replacement}”` : 'with nothing'
+      if (!window.confirm(`Replace ${count.toLocaleString()} match${count === 1 ? '' : 'es'} in ${paths.length} file${paths.length === 1 ? '' : 's'} ${target}?${unsaved.length > 0 ? ' Your unsaved edits in those files will be saved first.' : ''}`)) return null
+      for (const path of unsaved) if (!await saveTab(path)) return null
+      const result = await window.prismquill.applyReplace(request, paths)
+      await adopt(result.updated)
+      return result
+    } catch (error) { notify('error', errorMessage(error, 'Could not replace.')); return null }
+  }, [adopt, notify, openTabs, saveTab])
+
+  const undoReplace = useCallback(async () => {
+    try {
+      const result = await window.prismquill.undoReplace()
+      await adopt(result.updated)
+      return result
+    } catch (error) { notify('error', errorMessage(error, 'Could not undo.')); return null }
+  }, [adopt, notify])
+
   const deleteEntry = useCallback(async (target: string, kind: 'file' | 'directory') => {
     const name = target.split(/[\\/]/).pop() ?? target
     const unsaved = tabs.tabs.filter((tab) => isDirty(tab) && isWithinPath(target, tab.path)).length
@@ -739,6 +762,8 @@ export default function App() {
               searchPreset={searchPreset}
               searchRefreshKey={`${libraryVersion}:${savedKey}`}
               onOpenSearchResult={(result) => void openSearchResult(result)}
+              onReplace={replaceInFiles}
+              onUndoReplace={undoReplace}
             />
           )}
           <div className="document-shell">

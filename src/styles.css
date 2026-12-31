@@ -696,6 +696,16 @@ kbd {
 .backlink:hover { background: var(--surface-hover); }
 .backlink span, .backlink small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backlink small { margin-top: 2px; color: var(--text-3); font-size: 11px; }
+.replace-box { padding: 0 10px 8px; display: flex; gap: 6px; }
+.replace-box input { min-width: 0; height: 30px; padding: 0 9px; flex: 1; border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); color: var(--text-1); background: var(--surface-2); font-size: 12.5px; }
+.replace-box .ghost-button, .replace-done .ghost-button { height: 30px; padding: 0 9px; flex: 0 0 auto; font-size: 12px; }
+.replace-done { margin: 0 10px 8px; padding: 6px 8px; display: flex; align-items: center; gap: 6px; border-radius: 6px; color: var(--text-1); background: var(--accent-soft); font-size: 12px; }
+.replace-done span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.replace-done .search-clear { position: static; }
+.search-snippet del { color: var(--text-2); }
+.search-snippet ins { border-radius: 2px; color: var(--text-1); background: var(--accent-soft); text-decoration: none; }
+.search-exclude { width: 20px; height: 20px; padding: 0; flex: 0 0 auto; display: grid; place-items: center; border: 0; border-radius: 4px; color: var(--text-2); background: transparent; cursor: pointer; }
+.search-exclude:hover { background: var(--surface-hover); }
 .tag-list { padding: 4px 14px 16px; overflow: auto; }
 .tag-list h3 { margin: 6px 0 8px; color: var(--text-3); font-size: 11.5px; font-weight: 600; }
 .tag-list button { margin: 0 4px 6px 0; padding: 3px 9px; border: 0; border-radius: 99px; color: var(--accent-strong); background: var(--accent-soft); font-size: 12px; cursor: pointer; }
@@ -758,9 +768,9 @@ kbd {
 
 .search-panel { min-height: 0; flex: 1; display: flex; flex-direction: column; }
 .search-box { position: relative; margin: 0 10px 6px; }
-.search-box input { width: 100%; height: 32px; padding: 0 92px 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); outline: 0; color: var(--text-1); background: var(--surface-0); font-size: 12.5px; transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+.search-box input { width: 100%; height: 32px; padding: 0 116px 0 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); outline: 0; color: var(--text-1); background: var(--surface-0); font-size: 12.5px; transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
 .search-box input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.search-clear { position: absolute; top: 7px; right: 72px; width: 18px; height: 18px; display: grid; place-items: center; border: 0; border-radius: 4px; color: var(--text-3); background: transparent; cursor: pointer; }
+.search-clear { position: absolute; top: 7px; right: 96px; width: 18px; height: 18px; display: grid; place-items: center; border: 0; border-radius: 4px; color: var(--text-3); background: transparent; cursor: pointer; }
 .search-options { position: absolute; top: 4px; right: 4px; display: flex; gap: 1px; }
 .search-options button { width: 22px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 4px; color: var(--text-3); background: transparent; cursor: pointer; }
 .search-options button:hover:not(:disabled) { color: var(--text-1); background: var(--surface-hover); }
