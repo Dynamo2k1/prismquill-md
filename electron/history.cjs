@@ -25,6 +25,8 @@ function createHistory(directory, { maxVersions = 60, maxAgeMs = 60 * 86_400_000
     await writeFileAtomic(path.join(folderFor(documentPath), 'index.json'), JSON.stringify({ path: documentPath, versions }))
   }
 
+  const fresh = (version) => now() - version.time <= maxAgeMs
+
   return {
     /** Keeps a version unless it equals the newest one. Saves shortly after each other become one version. */
     record(documentPath, content, source) {
@@ -43,7 +45,7 @@ function createHistory(directory, { maxVersions = 60, maxAgeMs = 60 * 86_400_000
         const merged = newest && source === 'saved' && newest.source === 'saved' && time - newest.since < mergeMs
         const kept = merged ? versions.slice(0, -1) : versions
         const next = [...kept, { id, time, since: merged ? newest.since : time, source, size, hash }]
-          .filter((version, index, all) => index === all.length - 1 || time - version.time <= maxAgeMs)
+          .filter((version, index, all) => index === all.length - 1 || fresh(version))
           .slice(-maxVersions)
         await writeIndex(documentPath, next)
         const keep = new Set(next.map((version) => version.id))
@@ -52,10 +54,10 @@ function createHistory(directory, { maxVersions = 60, maxAgeMs = 60 * 86_400_000
     },
     /** Newest first. */
     async list(documentPath) {
-      return (await readIndex(documentPath)).reverse().map(({ id, time, source, size }) => ({ id, time, source, size }))
+      return (await readIndex(documentPath)).filter(fresh).reverse().map(({ id, time, source, size }) => ({ id, time, source, size }))
     },
     async read(documentPath, id) {
-      if (!(await readIndex(documentPath)).some((version) => version.id === id)) throw new Error('That version is no longer kept.')
+      if (!(await readIndex(documentPath)).some((version) => version.id === id && fresh(version))) throw new Error('That version is no longer kept.')
       return fs.readFile(contentFile(folderFor(documentPath), id), 'utf8')
     },
     /** Follows a renamed file, or every file below a renamed folder. */
@@ -69,6 +71,22 @@ function createHistory(directory, { maxVersions = 60, maxAgeMs = 60 * 86_400_000
           await fs.rm(folderFor(target), { recursive: true, force: true })
           await fs.rename(path.join(directory, name), folderFor(target))
           await writeIndex(target, index.versions)
+        })
+      }
+    },
+    /** Deletes versions that are too old, also of documents that are never opened again. */
+    async prune() {
+      for (const name of await fs.readdir(directory).catch(() => [])) {
+        const folder = path.join(directory, name)
+        const index = await fs.readFile(path.join(folder, 'index.json'), 'utf8').then(JSON.parse).catch(() => null)
+        if (typeof index?.path !== 'string') { await fs.rm(folder, { recursive: true, force: true }); continue }
+        await enqueue(index.path, async () => {
+          const versions = await readIndex(index.path)
+          const kept = versions.filter(fresh)
+          if (kept.length === versions.length && kept.length > 0) return
+          if (kept.length === 0) { await fs.rm(folder, { recursive: true, force: true }); return }
+          await writeIndex(index.path, kept)
+          for (const version of versions) if (!kept.includes(version)) await fs.rm(contentFile(folder, version.id), { force: true })
         })
       }
     },

@@ -37,6 +37,18 @@ it('limits age, number and size', async () => {
   expect(await history.list('/a.md')).toHaveLength(1)
 })
 
+it('deletes old versions of files that are never opened again', async () => {
+  const history = create({ maxAgeMs: 1000 })
+  await history.record('/old.md', 'secret', 'saved')
+  time += 900
+  await history.record('/new.md', 'x', 'saved')
+  time += 200
+  expect(await history.list('/old.md')).toHaveLength(0)
+  await history.prune()
+  expect(await fs.readdir(directory)).toHaveLength(1)
+  expect(await history.list('/new.md')).toHaveLength(1)
+})
+
 it('follows renamed folders', async () => {
   const history = create()
   await history.record(path.join('/lib', 'old', 'a.md'), 'x', 'saved')
