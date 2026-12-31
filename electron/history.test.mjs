@@ -58,3 +58,28 @@ it('follows renamed folders', async () => {
   expect(await history.list(path.join('/lib', 'old', 'a.md'))).toHaveLength(0)
   expect(await history.list(path.join('/lib', 'older.md'))).toHaveLength(1)
 })
+
+it('lists a version that is still being written, and tidying up leaves it alone', async () => {
+  const history = create()
+  void history.record('/a.md', 'first', 'before')
+  void history.record('/a.md', 'second', 'discarded')
+  void history.prune()
+  expect((await history.list('/a.md')).map((version) => version.source)).toEqual(['discarded', 'before'])
+  await history.prune()
+  expect(await history.list('/a.md')).toHaveLength(2)
+})
+
+it('never replaces or deletes a history that cannot be read right now', async () => {
+  const history = create()
+  await history.record('/a.md', 'precious', 'saved')
+  const folder = path.join(directory, (await fs.readdir(directory))[0])
+  // A folder in its place makes reading fail, like a file that another program has locked.
+  await fs.rename(path.join(folder, 'index.json'), path.join(folder, 'aside'))
+  await fs.mkdir(path.join(folder, 'index.json'))
+  await expect(history.record('/a.md', 'new', 'saved')).rejects.toThrow()
+  await history.prune()
+  await fs.rmdir(path.join(folder, 'index.json'))
+  await fs.rename(path.join(folder, 'aside'), path.join(folder, 'index.json'))
+  const [version] = await history.list('/a.md')
+  expect(await history.read('/a.md', version.id)).toBe('precious')
+})

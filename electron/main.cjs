@@ -963,7 +963,7 @@ async function exportDocument(request) {
   } finally {
     printer.destroy()
     remoteImagePages.delete(pageId)
-    fs.rm(temporary, { recursive: true, force: true }).catch(() => {})
+    await fs.rm(temporary, { recursive: true, force: true }).catch(() => {})
   }
 }
 

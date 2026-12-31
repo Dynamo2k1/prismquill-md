@@ -8,11 +8,12 @@ import { _electron } from 'playwright-core'
 const root = path.resolve(import.meta.dirname, '..')
 const executablePath = createRequire(import.meta.url)('electron')
 
-/** Ends the app at once, as a crash or power cut would. Windows leaves child processes running otherwise. */
+/** Ends the app at once, as a crash or power cut would. Its child processes would go on writing otherwise. */
 export function kill(child) {
   if (child.exitCode !== null || child.signalCode !== null) return
   if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'])
-  else child.kill('SIGKILL')
+  // Playwright starts the app as the leader of its own process group.
+  else { try { process.kill(-child.pid, 'SIGKILL') } catch { child.kill('SIGKILL') } }
 }
 
 /** A throwaway library and profile; nothing touches the real app's data. */
