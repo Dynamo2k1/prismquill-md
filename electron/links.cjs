@@ -88,11 +88,11 @@ function findTags(text) {
   const add = (tag) => { if (/[^\d/_-]/.test(tag) && !tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag) }
   let body = text
   const front = /^---\n([\s\S]*?)\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text)
-  if (front && /^\s*[\w"'-]+\s*:/m.test(front[1])) {
+  if (front && front[1].length <= 65_536 && /^[ \t]{0,20}[\w"'-]{1,100}[ \t]{0,20}:/m.test(front[1])) {
     body = text.slice(front[0].length)
     const field = /^tags?:[ \t]*(.*)((?:\n[ \t]*-[ \t]+.*)*)/im.exec(front[1])
     if (field) {
-      for (const value of [...field[1].replace(/^\[|\]\s*$/g, '').split(/[,\s]+/), ...field[2].split('\n').map((line) => line.replace(/^\s*-\s*/, ''))]) add(value.trim().replace(/^["'#]+|["']+$/g, ''))
+      for (const value of [...field[1].replace(/^\[|\]\s*$/g, '').split(/[,\s]+/), ...field[2].split('\n').map((line) => line.replace(/^\s*-\s*/, ''))]) add(value.trim().slice(0, 110).replace(/^["'#]+|["']+$/g, ''))
     }
   }
   for (const match of maskCode(body).matchAll(/(?:^|[\s(])#([\p{L}\p{N}_][\p{L}\p{M}\p{N}_/-]{0,100})/gmu)) add(match[1].replace(/[/-]+$/, ''))

@@ -2,6 +2,7 @@ const fs = require('node:fs/promises')
 const { createResolver, findLinks, findTags, planRename } = require('./links.cjs')
 
 const MAX_BYTES = 2_000_000
+const MAX_LINKS = 20_000
 const BATCH = 32
 
 /** Remembers the links and tags of every note, reading again only the files that changed. */
@@ -22,12 +23,19 @@ function createNoteIndex({ readText, rootOf }) {
           if (stat.size <= MAX_BYTES) {
             const { content } = await readText(file)
             entry.tags = findTags(content)
-            let line = 1
-            let position = 0
-            for (const link of findLinks(content)) {
-              for (let next = content.indexOf('\n', position); next >= 0 && next < link.from; next = content.indexOf('\n', position)) { line += 1; position = next + 1 }
-              const end = content.indexOf('\n', link.from)
-              entry.links.push({ kind: link.kind, target: link.target, line, text: content.slice(position, end < 0 ? undefined : end).trim().slice(0, 240) })
+            let line = 0
+            let end = -1
+            let text = ''
+            for (const link of findLinks(content).slice(0, MAX_LINKS)) {
+              // Links come in order, so every line is looked at once.
+              while (end < link.from) {
+                const start = end + 1
+                end = content.indexOf('\n', start)
+                if (end < 0) end = content.length
+                line += 1
+                if (end >= link.from) text = content.slice(start, Math.min(end, start + 2000)).trim().slice(0, 240)
+              }
+              entry.links.push({ kind: link.kind, target: link.target, line, text })
             }
           }
           entries.set(file, entry)

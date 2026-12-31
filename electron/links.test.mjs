@@ -19,7 +19,7 @@ describe('links', () => {
 
   it('stays fast on hostile text', () => {
     const started = Date.now()
-    for (const text of ['['.repeat(200_000), '`'.repeat(100_000), '` `` '.repeat(40_000), '](('.repeat(60_000), '<!--'.repeat(40_000), '<!-- a -->\n'.repeat(20_000)]) { findLinks(text); findTags(text) }
+    for (const text of ['['.repeat(200_000), '`'.repeat(100_000), '` `` '.repeat(40_000), '](('.repeat(60_000), '<!--'.repeat(40_000), '<!-- a -->\n'.repeat(20_000), `---\n${'\n'.repeat(100_000)}\n---\n`, `---\n${' '.repeat(60_000)}x\n---\n`, `---\na: b\ntags: ${'"'.repeat(60_000)}x\n---\n`]) { findLinks(text); findTags(text) }
     expect(Date.now() - started).toBeLessThan(4000)
   })
 
