@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+START_DIR="$PWD"
 APP_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$APP_DIR"
 
@@ -33,4 +34,6 @@ if needs_build; then
   fi
 fi
 
-exec node_modules/.bin/electron . "$@"
+# Start from where the user was, so relative paths on the command line mean what they typed.
+cd "$START_DIR"
+exec "$APP_DIR/node_modules/.bin/electron" "$APP_DIR" "$@"

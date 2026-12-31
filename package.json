@@ -32,7 +32,8 @@
     "package": "npm run build && electron-builder",
     "package:appimage": "npm run build && electron-builder --linux AppImage",
     "package:linux": "npm run build && electron-builder --linux",
-    "package:win": "npm run build && electron-builder --win"
+    "package:win": "npm run build && electron-builder --win",
+    "test:e2e": "node --test --test-timeout=60000 --test-concurrency=2 e2e/safety.test.mjs e2e/files.test.mjs"
   },
   "build": {
     "appId": "io.prismquill.md",
@@ -134,6 +135,7 @@
     "electron": "^44.3.0",
     "electron-builder": "26.15.3",
     "jsdom": "29.0.1",
+    "playwright-core": "^1.66.1",
     "typescript": "7.0.2",
     "vite": "8.3.0",
     "vitest": "5.0.0",

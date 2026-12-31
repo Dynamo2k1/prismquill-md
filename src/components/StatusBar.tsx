@@ -13,6 +13,10 @@ type Props = {
 
 const MODE_LABEL: Record<ViewMode, string> = { preview: 'Preview', split: 'Split', edit: 'Edit' }
 
+const ENCODING_LABEL: Record<string, string> = {
+  'utf-8': 'UTF-8', 'utf-8-bom': 'UTF-8 with BOM', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE', 'windows-1252': 'Windows-1252',
+}
+
 export function StatusBar({ tab, rootName, dirty, mode, cursor, autosave, onToggleAutosave }: Props) {
   const content = tab.draft
   const lines = content.split('\n').length
@@ -33,7 +37,7 @@ export function StatusBar({ tab, rootName, dirty, mode, cursor, autosave, onTogg
         <span className="numeric">{lines.toLocaleString()} lines</span>
         <span>{minutes} min read</span>
         <span>{MODE_LABEL[mode]}</span>
-        <span>Markdown · UTF-8 · {content.includes('\r\n') ? 'CRLF' : 'LF'}</span>
+        <span title="Encoding and line endings are kept exactly as they are in the file">{ENCODING_LABEL[tab.encoding] ?? tab.encoding} · {tab.eol}</span>
       </div>
     </footer>
   )

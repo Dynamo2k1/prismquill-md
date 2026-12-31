@@ -22,7 +22,9 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 - Keep the editor and preview aligned line by line in **Split** mode, in both scroll directions
 - **Search the text of every file** in the library (`Ctrl + Shift + F`), with match case, whole word, and regular expressions
 - Create, rename, and delete files and folders from the explorer's right-click menu (deleting moves to the system trash)
-- **Reload open files automatically** when they change on disk; a banner asks before replacing unsaved edits
+- **Reload open files automatically** when they change on disk, keeping your cursor in place; a banner asks before replacing unsaved edits
+- **Recover unsaved edits** after a crash, and save files in one step so they are never left half-written
+- **Leave files as they are**: encoding, byte order mark, and line endings are kept, so only the lines you edit change
 - Turn on **autosave** from the status bar
 - Format with shortcuts or the format bar (bold, italic, links, headings, lists, tasks, code, tables); lists continue on Enter
 - Paste a URL over selected text to make a link; paste or drop an image to save it into an `assets/` folder next to the document
@@ -201,7 +203,7 @@ Run the complete local check:
 npm run check
 ```
 
-This executes the unit tests, strict TypeScript build, production Vite build, and syntax checks for both Electron process files.
+This executes the unit tests, strict TypeScript build, production Vite build, and syntax checks for both Electron process files. After a build, `npm run test:e2e` drives the real app with throwaway files and a throwaway profile.
 
 ## License
 

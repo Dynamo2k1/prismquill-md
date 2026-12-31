@@ -5,6 +5,9 @@ const os = require('node:os')
 const path = require('node:path')
 const { pathToFileURL, fileURLToPath } = require('node:url')
 const { pickEvictableRoot, validateEntryName, withMarkdownExtension, assetFileName } = require('./library-utils.cjs')
+const { readText, saveText, writeFileAtomic, createQueue } = require('./document-io.cjs')
+const { createDraftStore } = require('./drafts.cjs')
+const { createSearcher } = require('./search.cjs')
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -33,6 +36,8 @@ const MAX_ASSET_BYTES = 25 * 1024 * 1024
 const MAX_SEARCH_FILE_BYTES = 2 * 1024 * 1024
 const MAX_SEARCH_RESULTS = 1000
 const WATCH_DEBOUNCE_MS = 300
+const WATCH_MAX_DELAY_MS = 1000
+const MAX_WATCHED_DIRECTORIES = 4000
 
 let mainWindow = null
 let roots = []
@@ -41,6 +46,16 @@ let initialOpen = null
 let sessionTimer = null
 let sessionState = { tabs: [], activePath: null }
 const pendingExternalOpens = new Set()
+const enqueueWrite = createQueue()
+const runSearch = createSearcher({ maxFileBytes: MAX_SEARCH_FILE_BYTES, maxResults: MAX_SEARCH_RESULTS })
+let draftStore = null
+let discardingDrafts = false
+let windowClosing = false
+
+function drafts() {
+  draftStore ??= createDraftStore(path.join(app.getPath('userData'), 'drafts'))
+  return draftStore
+}
 
 function isMarkdown(filePath) {
   return MARKDOWN_EXTENSIONS.has(path.extname(filePath).toLowerCase())
@@ -65,6 +80,7 @@ async function assertAllowed(existingPath) {
 async function scanDirectory(rootPath) {
   let fileCount = 0
   const issues = []
+  const directories = []
 
   async function visit(directory) {
     let entries
@@ -74,6 +90,7 @@ async function scanDirectory(rootPath) {
       issues.push(`${path.relative(rootPath, directory) || '.'}: ${error.message}`)
       return []
     }
+    directories.push(directory)
 
     entries.sort((a, b) => {
       if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1
@@ -87,7 +104,8 @@ async function scanDirectory(rootPath) {
       if (entry.isDirectory()) {
         if (entry.name.startsWith('.') || IGNORED_DIRECTORIES.has(entry.name)) continue
         const children = await visit(absolutePath)
-        if (children.length > 0) {
+        // Folders without Markdown are left out, but a brand-new empty folder has to be visible.
+        if (children.length > 0 || await isEmptyDirectory(absolutePath)) {
           nodes.push({
             kind: 'directory',
             name: entry.name,
@@ -111,7 +129,11 @@ async function scanDirectory(rootPath) {
 
   const tree = await visit(rootPath)
   if (fileCount >= MAX_TREE_FILES) issues.push(`File list stopped at ${MAX_TREE_FILES} Markdown files.`)
-  return { tree, fileCount, issues }
+  return { tree, fileCount, issues, directories }
+}
+
+async function isEmptyDirectory(directory) {
+  try { return (await fs.readdir(directory)).length === 0 } catch { return false }
 }
 
 async function scanRoot(root) {
@@ -119,6 +141,7 @@ async function scanRoot(root) {
   return {
     fileCount: 1,
     issues: [],
+    directories: [],
     tree: [{ kind: 'file', name: root.name, path: root.rootPath, relativePath: root.name }],
   }
 }
@@ -137,7 +160,7 @@ async function readJson(name, fallback) {
 
 async function writeJson(name, value) {
   await fs.mkdir(app.getPath('userData'), { recursive: true })
-  await fs.writeFile(userDataFile(name), `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  await writeFileAtomic(userDataFile(name), `${JSON.stringify(value, null, 2)}\n`)
 }
 
 async function readRecent() {
@@ -160,8 +183,8 @@ async function readSettings() {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 }
 
-async function updateSettings(patch) {
-  await writeJson('settings.json', { ...(await readSettings()), ...patch })
+function updateSettings(patch) {
+  return enqueueWrite('settings.json', async () => writeJson('settings.json', { ...(await readSettings()), ...patch }))
 }
 
 async function isDirectory(candidate) {
@@ -226,7 +249,7 @@ async function restoreSession() {
 }
 
 function serializeLibrary() {
-  return { roots: roots.map(({ lastUsed: _lastUsed, ...root }) => root) }
+  return { roots: roots.map(({ lastUsed: _lastUsed, directories: _directories, ...root }) => root) }
 }
 
 async function addRoot(targetPath) {
@@ -288,21 +311,21 @@ async function closeRoot(rootPath) {
 }
 
 async function refreshLibrary() {
-  const next = []
+  const scanned = new Map()
   for (const root of roots) {
     let stat = null
     try { stat = await fs.stat(root.rootPath) } catch { /* Handled below. */ }
     if (root.kind === 'file') {
-      if (stat?.isFile()) next.push(root)
+      if (!stat?.isFile()) scanned.set(root.rootPath, null)
       continue
     }
-    if (!stat?.isDirectory()) {
-      next.push({ ...root, tree: [], fileCount: 0, issues: ['This folder is no longer available.'] })
-      continue
-    }
-    next.push({ ...root, ...(await scanDirectory(root.rootPath)) })
+    scanned.set(root.rootPath, stat?.isDirectory()
+      ? await scanDirectory(root.rootPath)
+      : { tree: [], fileCount: 0, directories: [], issues: ['This folder is no longer available.'] })
   }
-  roots = next
+  // Folders can be opened or closed while the scan runs, so the current list is updated, not replaced.
+  roots = roots.filter((root) => scanned.get(root.rootPath) !== null)
+  for (const root of roots) Object.assign(root, scanned.get(root.rootPath))
   syncWatchers()
   scheduleSessionWrite()
   return serializeLibrary()
@@ -313,34 +336,84 @@ async function refreshLibrary() {
 const watchers = new Map()
 const pendingChanges = new Map()
 
-function syncWatchers() {
-  const wanted = new Set(roots.map((root) => root.rootPath))
-  for (const [rootPath, watcher] of watchers) {
-    if (!wanted.has(rootPath)) {
-      watcher.close()
-      watchers.delete(rootPath)
-    }
+/**
+ * Lists what to watch. Recursive watching on Linux costs one kernel watch per file, node_modules
+ * included, so only the folders shown in the library are watched there. Files are watched through their
+ * folder because most editors save by replacing the file, which ends a watch on the file itself.
+ */
+function watchTargets() {
+  const targets = new Map()
+  const add = (rootPath, directory, recursive) => {
+    const key = `${rootPath}\n${directory}`
+    if (!targets.has(key) && targets.size < MAX_WATCHED_DIRECTORIES) targets.set(key, { rootPath, directory, recursive })
   }
   for (const root of roots) {
-    if (watchers.has(root.rootPath)) continue
+    if (root.kind === 'file') add(root.rootPath, path.dirname(root.rootPath), false)
+    else if (process.platform === 'linux') for (const directory of root.directories) add(root.rootPath, directory, false)
+    else add(root.rootPath, root.rootPath, true)
+  }
+  if (process.platform === 'linux') {
+    // Open documents can live in folders the library hides, such as .github or build.
+    for (const tab of sessionState.tabs) {
+      const root = rootContaining(tab.path)
+      if (root?.kind === 'directory') add(root.rootPath, path.dirname(tab.path), false)
+    }
+  }
+  return targets
+}
+
+function stopWatching(key) {
+  watchers.get(key)?.watcher.close()
+  watchers.delete(key)
+}
+
+function isHiddenFromLibrary(rootPath, candidate) {
+  return path.relative(rootPath, candidate).split(path.sep).some((part) => part.startsWith('.') || IGNORED_DIRECTORIES.has(part))
+}
+
+function handleWatchEvent(rootPath, directory, event, name) {
+  const root = roots.find((candidate) => candidate.rootPath === rootPath)
+  if (!root) return
+  const changed = name ? path.join(directory, String(name)) : directory
+  const open = sessionState.tabs.some((tab) => tab.path === changed)
+  if (root.kind === 'file' ? changed !== rootPath : !open && isHiddenFromLibrary(rootPath, changed)) return
+  if (event === 'rename') {
+    // A folder that was moved or replaced needs a new watch; the rescan adds it back.
+    for (const [key, watched] of watchers) if (watched.directory !== directory && isInside(changed, watched.directory)) stopWatching(key)
+  }
+  queueChange(rootPath, changed)
+}
+
+function syncWatchers() {
+  const targets = watchTargets()
+  for (const key of [...watchers.keys()]) if (!targets.has(key)) stopWatching(key)
+  for (const [key, { rootPath, directory, recursive }] of targets) {
+    if (watchers.has(key)) continue
     try {
-      const watcher = fsSync.watch(root.rootPath, { recursive: root.kind === 'directory', persistent: false }, (_event, name) => {
-        if (name && String(name).split(/[\\/]/).some((part) => part.startsWith('.') || IGNORED_DIRECTORIES.has(part))) return
-        const changed = root.kind === 'file' ? root.rootPath : name ? path.join(root.rootPath, String(name)) : root.rootPath
-        queueChange(root.rootPath, changed)
-      })
-      watcher.on('error', () => { watcher.close(); watchers.delete(root.rootPath) })
-      watchers.set(root.rootPath, watcher)
+      const watcher = fsSync.watch(directory, { recursive, persistent: false }, (event, name) => handleWatchEvent(rootPath, directory, event, name))
+      watcher.on('error', () => stopWatching(key))
+      watchers.set(key, { watcher, directory })
     } catch { /* Watching is best effort; F5 still refreshes. */ }
   }
 }
 
 function queueChange(rootPath, changedPath) {
-  const entry = pendingChanges.get(rootPath) ?? { paths: new Set(), timer: null }
+  const entry = pendingChanges.get(rootPath) ?? { paths: new Set(), timer: null, since: Date.now() }
   entry.paths.add(changedPath)
   clearTimeout(entry.timer)
-  entry.timer = setTimeout(() => { flushChanges(rootPath).catch(() => {}) }, WATCH_DEBOUNCE_MS)
+  // Wait for a quiet moment, but not forever: something may be writing to the folder all the time.
+  const delay = Math.max(0, Math.min(WATCH_DEBOUNCE_MS, entry.since + WATCH_MAX_DELAY_MS - Date.now()))
+  entry.timer = setTimeout(() => { flushChanges(rootPath).catch(() => {}) }, delay)
   pendingChanges.set(rootPath, entry)
+}
+
+async function changesTree(root, changed) {
+  if (isHiddenFromLibrary(root.rootPath, changed)) return false
+  const stat = await fs.stat(changed).catch(() => null)
+  const listed = Boolean(findTreeNode(root.tree, changed))
+  if (!stat) return listed || root.directories.includes(changed)
+  if (stat.isDirectory()) return true
+  return isMarkdown(changed) && !listed
 }
 
 async function flushChanges(rootPath) {
@@ -349,9 +422,13 @@ async function flushChanges(rootPath) {
   const root = roots.find((candidate) => candidate.rootPath === rootPath)
   if (!entry || !root) return
   const changedPaths = [...entry.paths]
-  const structural = root.kind === 'directory' && changedPaths.some((changed) => !isMarkdown(changed) || !fsSync.existsSync(changed) || !findTreeNode(root.tree, changed))
+  let structural = false
+  if (root.kind === 'directory') {
+    for (const changed of changedPaths) if (await changesTree(root, changed)) { structural = true; break }
+  }
   if (structural) {
     try { Object.assign(root, await scanDirectory(root.rootPath)) } catch { /* Keep the previous tree. */ }
+    syncWatchers()
   }
   mainWindow?.webContents.send('library:changed', { library: structural ? serializeLibrary() : null, changedPaths })
 }
@@ -369,7 +446,10 @@ function findTreeNode(nodes, target) {
 
 async function rescanRootFor(canonical) {
   const root = rootContaining(canonical)
-  if (root?.kind === 'directory') Object.assign(root, await scanDirectory(root.rootPath))
+  if (root?.kind === 'directory') {
+    Object.assign(root, await scanDirectory(root.rootPath))
+    syncWatchers()
+  }
   return serializeLibrary()
 }
 
@@ -382,6 +462,7 @@ function updateSession(state) {
       .map((tab) => ({ path: tab.path, preview: Boolean(tab.preview) })),
     activePath: typeof state.activePath === 'string' && rootContaining(state.activePath) ? state.activePath : null,
   }
+  syncWatchers()
   scheduleSessionWrite()
 }
 
@@ -408,7 +489,7 @@ async function readDocument(filePath) {
     path: canonical,
     name: path.basename(canonical),
     relativePath: relativeToRoot(canonical),
-    content: await fs.readFile(canonical, 'utf8'),
+    ...(await readText(canonical)),
     mtimeMs: stat.mtimeMs,
   }
 }
@@ -420,14 +501,21 @@ async function handleSave(request) {
   if (Buffer.byteLength(request.content, 'utf8') > MAX_DOCUMENT_BYTES) {
     throw new Error('This document is larger than the 20 MiB editor limit.')
   }
+  return enqueueWrite(path.resolve(request.path), () => saveDocument(request))
+}
+
+async function saveDocument(request) {
   let canonical
   let missing = false
   try {
     canonical = await assertAllowed(request.path)
   } catch (error) {
-    // The file was deleted while open: saving recreates it, as long as it still belongs to the library.
     if (fsSync.existsSync(request.path) || roots.length === 0) throw error
-    canonical = path.join(await fs.realpath(path.dirname(path.resolve(request.path))), path.basename(request.path))
+    // Deleted or moved while open. Only recreate it when the user asked for that.
+    if (!request.recreate) return { missing: true, conflict: false, mtimeMs: 0 }
+    const directory = await fs.realpath(path.dirname(path.resolve(request.path))).catch(() => null)
+    if (!directory) throw new Error('The folder that held this file was moved or deleted. Put the folder back, or copy your text into a new file.')
+    canonical = path.join(directory, path.basename(request.path))
     if (!rootContaining(canonical)) throw error
     missing = true
   }
@@ -438,9 +526,13 @@ async function handleSave(request) {
       return { conflict: true, mtimeMs: stat.mtimeMs }
     }
   }
-  await fs.writeFile(canonical, request.content, 'utf8')
+  const saved = await saveText(canonical, request.content, {
+    fallback: { encoding: request.encoding, eol: request.eol },
+    convertToUtf8: request.convertToUtf8 === true,
+  })
+  if (saved.unencodable) return { unencodable: true, encoding: saved.encoding, conflict: false, mtimeMs: request.expectedMtimeMs }
   const updated = await fs.stat(canonical)
-  return { conflict: false, mtimeMs: updated.mtimeMs }
+  return { conflict: false, mtimeMs: updated.mtimeMs, encoding: saved.encoding, eol: saved.eol }
 }
 
 function stripLinkSuffix(href) {
@@ -471,7 +563,9 @@ async function loadAsset(assetUrl) {
   let relative = stripLinkSuffix(source)
   try { relative = decodeURIComponent(relative) } catch { /* Use the raw path. */ }
   const candidate = path.resolve(path.dirname(current), relative)
-  const canonical = await assertAllowed(candidate)
+  const canonical = await fs.realpath(candidate)
+  // A document opened on its own may show images from its own folder, but nothing above it.
+  if (!rootContaining(canonical) && !isInside(path.dirname(current), canonical)) throw new Error('Not found')
   const contentType = IMAGE_TYPES.get(path.extname(canonical).toLowerCase())
   if (!contentType) throw new Error('Unsupported image type')
   const stat = await fs.stat(canonical)
@@ -547,8 +641,9 @@ async function renameEntry(targetPath, name) {
   }
   const target = path.join(path.dirname(canonical), next)
   if (target === canonical) return { library: serializeLibrary(), path: canonical }
-  const caseOnly = target.toLowerCase() === canonical.toLowerCase()
-  if (!caseOnly && fsSync.existsSync(target)) throw new Error(`${next} already exists.`)
+  // On a case-insensitive disk, changing only the case finds the same file; anything else is taken.
+  const taken = await fs.lstat(target).catch(() => null)
+  if (taken && !(taken.ino === stat.ino && taken.dev === stat.dev && target.toLowerCase() === canonical.toLowerCase())) throw new Error(`${next} already exists.`)
   await fs.rename(canonical, target)
   return { library: await rescanRootFor(target), path: target }
 }
@@ -577,56 +672,14 @@ function libraryFilePaths() {
   return [...new Set(files)]
 }
 
-function buildMatcher(request) {
-  const query = typeof request?.query === 'string' ? request.query : ''
-  if (!query.trim() || query.length > 500) return null
-  const flags = request.caseSensitive ? 'g' : 'gi'
-  if (request.regex) {
-    try { return new RegExp(query, flags) } catch (error) { throw new Error(`Invalid regular expression: ${error.message}`) }
-  }
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(request.wholeWord ? `\\b${escaped}\\b` : escaped, flags)
-}
-
-async function searchLibrary(request) {
-  const matcher = buildMatcher(request)
-  if (!matcher) return { results: [], truncated: false, fileCount: 0 }
-  const results = []
-  let fileCount = 0
-  for (const filePath of libraryFilePaths()) {
-    let content
-    try {
-      const stat = await fs.stat(filePath)
-      if (stat.size > MAX_SEARCH_FILE_BYTES) continue
-      content = await fs.readFile(filePath, 'utf8')
-    } catch { continue }
-    const root = rootContaining(filePath)
-    const lines = content.split(/\r?\n/)
-    let matchedFile = false
-    for (let index = 0; index < lines.length; index += 1) {
-      const text = lines[index]
-      matcher.lastIndex = 0
-      const match = matcher.exec(text)
-      if (!match) continue
-      if (match[0].length === 0) { matcher.lastIndex += 1; continue }
-      matchedFile = true
-      const start = Math.max(0, match.index - 60)
-      results.push({
-        path: filePath,
-        name: path.basename(filePath),
-        relativePath: root?.kind === 'directory' ? path.relative(root.rootPath, filePath) : path.basename(filePath),
-        rootName: root?.name ?? '',
-        line: index + 1,
-        column: match.index + 1,
-        text: text.slice(start, start + 220),
-        matchStart: match.index - start,
-        matchLength: Math.min(match[0].length, 220),
-      })
-      if (results.length >= MAX_SEARCH_RESULTS) return { results, truncated: true, fileCount: fileCount + 1 }
-    }
-    if (matchedFile) fileCount += 1
-  }
-  return { results, truncated: false, fileCount }
+function searchLibrary(request) {
+  const files = libraryFilePaths().map((filePath) => ({
+    path: filePath,
+    name: path.basename(filePath),
+    relativePath: relativeToRoot(filePath),
+    rootName: rootContaining(filePath)?.name ?? '',
+  }))
+  return runSearch(files, request)
 }
 
 /* ───────────────────────── Export ───────────────────────── */
@@ -744,7 +797,8 @@ async function exportDocument(request) {
   }
 }
 
-function findCliTarget(argv) {
+/** Paths named on the command line. Desktop launchers may pass several, as paths or file:// URLs. */
+function findCliTargets(argv, workingDirectory = process.cwd()) {
   let args = argv.slice(1)
   if (!app.isPackaged) {
     // Unpackaged runs look like `electron [flags] <app path> [target]`; skip through the app path.
@@ -752,10 +806,17 @@ function findCliTarget(argv) {
     const index = args.findIndex((argument) => !argument.startsWith('-') && path.resolve(argument) === appPath)
     args = index >= 0 ? args.slice(index + 1) : args.slice(1)
   }
+  const targets = []
   for (const argument of args) {
-    if (!argument.startsWith('-') && fsSync.existsSync(path.resolve(argument))) return path.resolve(argument)
+    if (argument.startsWith('-')) continue
+    let target = argument
+    if (/^file:/i.test(argument)) {
+      try { target = fileURLToPath(argument) } catch { continue }
+    }
+    target = path.resolve(workingDirectory, target)
+    if (fsSync.existsSync(target)) targets.push(target)
   }
-  return null
+  return targets.slice(0, MAX_ROOTS)
 }
 
 function sendMenuAction(action) {
@@ -836,6 +897,25 @@ function createWindow() {
     },
   })
   mainWindow.once('ready-to-show', () => mainWindow.show())
+  mainWindow.on('close', () => { windowClosing = true })
+  // Electron cancels the close without a word when the page has unsaved edits, so ask here.
+  mainWindow.webContents.on('will-prevent-unload', (event) => {
+    const closing = windowClosing
+    windowClosing = false
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: 'warning',
+      message: 'You have unsaved changes.',
+      detail: closing ? 'Save them before closing?' : 'Save them before reloading?',
+      buttons: ['Save all', 'Don’t save', 'Cancel'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    })
+    if (choice === 0) sendMenuAction(closing ? 'save-and-close' : 'save-and-reload')
+    if (choice !== 1) return
+    discardingDrafts = true
+    event.preventDefault()
+  })
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
   mainWindow.webContents.on('did-finish-load', () => {
@@ -851,8 +931,24 @@ function createWindow() {
 ipcMain.handle('library:initial', async () => {
   const opened = initialOpen
   initialOpen = null
-  return { library: serializeLibrary(), session: sessionSnapshot(), opened }
+  const saved = await drafts().list()
+  if (discardingDrafts) for (const draft of saved) await drafts().remove(draft.path)
+  const recovered = discardingDrafts ? [] : saved.filter((draft) => rootContaining(draft.path))
+  discardingDrafts = false
+  return { library: serializeLibrary(), session: sessionSnapshot(), opened, drafts: recovered }
 })
+ipcMain.handle('draft:save', (_event, draft) => {
+  if (!draft || typeof draft.path !== 'string' || typeof draft.draft !== 'string') throw new Error('Invalid draft.')
+  if (discardingDrafts || !rootContaining(draft.path)) return undefined
+  const { path: documentPath, draft: text, mtimeMs, encoding, eol } = draft
+  return drafts().save({ path: documentPath, draft: text, mtimeMs, encoding, eol })
+})
+ipcMain.handle('draft:remove', (_event, documentPath) => {
+  if (typeof documentPath !== 'string') throw new Error('Invalid draft.')
+  return drafts().remove(documentPath)
+})
+ipcMain.handle('window:close', () => { mainWindow?.close() })
+ipcMain.handle('window:reload', () => { mainWindow?.webContents.reload() })
 ipcMain.handle('library:refresh', () => refreshLibrary())
 ipcMain.handle('library:close-root', (_event, rootPath) => closeRoot(rootPath))
 ipcMain.handle('library:close-files', () => closeUnusedFiles())
@@ -929,9 +1025,8 @@ if (process.platform === 'win32') app.setAppUserModelId('io.prismquill.md')
 const hasLock = app.requestSingleInstanceLock()
 if (!hasLock) app.quit()
 else {
-  app.on('second-instance', async (_event, argv) => {
-    const target = findCliTarget(argv)
-    if (target) queueOpenRequest(target)
+  app.on('second-instance', async (_event, argv, workingDirectory) => {
+    for (const target of findCliTargets(argv, workingDirectory)) queueOpenRequest(target)
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore()
       mainWindow.focus()
@@ -942,7 +1037,9 @@ else {
     protocol.handle('prismquill', handleAssetRequest)
     installMenu()
     await restoreSession()
-    pendingOpenPath = pendingOpenPath || findCliTarget(process.argv)
+    const [first, ...others] = findCliTargets(process.argv)
+    pendingOpenPath = pendingOpenPath || first
+    for (const target of others) pendingExternalOpens.add(target)
     if (pendingOpenPath) {
       try { initialOpen = await openRoot(pendingOpenPath) } catch (error) { dialog.showErrorBox('Could not open path', error.message) }
     }
@@ -959,10 +1056,15 @@ else {
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 
-let sessionFlushed = false
-app.on('before-quit', (event) => {
-  if (sessionFlushed || !sessionTimer) return
+let shutdownDone = false
+async function finishBeforeQuit() {
+  if (sessionTimer) await flushSession()
+  if (discardingDrafts) for (const draft of await drafts().list()) await drafts().remove(draft.path)
+}
+// Runs after every window has agreed to close.
+app.on('will-quit', (event) => {
+  if (shutdownDone) return
   event.preventDefault()
-  sessionFlushed = true
-  flushSession().catch(() => {}).finally(() => app.quit())
+  shutdownDone = true
+  finishBeforeQuit().catch(() => {}).finally(() => app.quit())
 })

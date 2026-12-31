@@ -40,13 +40,27 @@ export type InitialState = {
   library: Library
   session: SessionState
   opened: OpenResult | null
+  /** Unsaved edits left over from a crash. */
+  drafts: Draft[]
+}
+
+export type Draft = {
+  path: string
+  draft: string
+  mtimeMs: number
+  encoding?: string
+  eol?: string
 }
 
 export type MarkdownDocument = {
   path: string
   name: string
   relativePath: string
+  /** Always uses \n; the file's own line endings are restored when saving. */
   content: string
+  encoding: string
+  /** 'LF', 'CRLF', 'CR' or 'Mixed'. */
+  eol: string
   mtimeMs: number
 }
 
@@ -55,6 +69,8 @@ export type Tab = MarkdownDocument & {
   preview: boolean
   /** Set when the file changed (or was removed) on disk while this tab had unsaved edits. */
   external?: 'changed' | 'deleted'
+  /** The file is gone and the user chose to keep editing; saving creates it again. */
+  missing?: boolean
 }
 
 export type RecentItem = {
@@ -69,11 +85,21 @@ export type SaveRequest = {
   content: string
   expectedMtimeMs: number
   force?: boolean
+  /** Create the file again when it no longer exists. */
+  recreate?: boolean
+  convertToUtf8?: boolean
+  encoding?: string
+  eol?: string
 }
 
 export type SaveResult = {
   conflict: boolean
   mtimeMs: number
+  missing?: boolean
+  /** The text has characters the file's encoding cannot store. */
+  unencodable?: boolean
+  encoding?: string
+  eol?: string
 }
 
 export type Heading = {
@@ -110,6 +136,8 @@ export type MenuAction =
   | 'search'
   | 'command-palette'
   | 'shortcuts'
+  | 'save-and-close'
+  | 'save-and-reload'
 
 export type ExportRequest = {
   path: string
@@ -170,6 +198,10 @@ export type PrismQuillApi = {
   clearRecent: () => Promise<RecentItem[]>
   readDocument: (filePath: string) => Promise<MarkdownDocument>
   saveDocument: (request: SaveRequest) => Promise<SaveResult>
+  saveDraft: (draft: Draft) => Promise<void>
+  removeDraft: (path: string) => Promise<void>
+  closeWindow: () => Promise<void>
+  reloadWindow: () => Promise<void>
   openRelative: (currentFile: string, href: string) => Promise<MarkdownDocument>
   openExternal: (href: string) => Promise<void>
   openTour: () => Promise<OpenResult>

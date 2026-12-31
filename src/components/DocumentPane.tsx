@@ -23,6 +23,8 @@ type PreviewProps = {
   onToggleTask: (line: number) => void
   onScrollLine?: (line: number) => void
   onCopied: (text: string) => void
+  /** Scroll offsets by path; owned by the parent because the preview unmounts in edit mode. */
+  positions: Map<string, number>
 }
 
 type Anchor = { line: number; top: number }
@@ -33,7 +35,7 @@ function headingText(element: HTMLElement) {
   return clone.textContent?.trim() ?? ''
 }
 
-const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, dark, onNavigate, onHeadings, onActiveHeading, onToggleTask, onScrollLine, onCopied }, ref) {
+const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, dark, onNavigate, onHeadings, onActiveHeading, onToggleTask, onScrollLine, onCopied, positions }, ref) {
   const pane = useRef<HTMLElement>(null)
   const article = useRef<HTMLElement>(null)
   const headingElements = useRef<HTMLElement[]>([])
@@ -107,8 +109,8 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
 
   useEffect(() => {
     pinnedHeading.current = null
-    pane.current?.scrollTo({ top: 0 })
-  }, [tab.path])
+    pane.current?.scrollTo({ top: positions.get(tab.path) ?? 0 })
+  }, [positions, tab.path])
 
   useImperativeHandle(ref, () => ({
     scrollToId(id, smooth = true) {
@@ -185,7 +187,7 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
       className="preview-pane"
       aria-label="Rendered Markdown preview"
       ref={pane}
-      onScroll={() => { updateActive(); reportLine() }}
+      onScroll={() => { if (pane.current) positions.set(tab.path, pane.current.scrollTop); updateActive(); reportLine() }}
       onWheel={() => { pinnedHeading.current = null }}
       onPointerDown={() => { pinnedHeading.current = null }}
       onKeyDown={() => { pinnedHeading.current = null }}
@@ -224,6 +226,10 @@ const SYNC_QUIET_MS = 120
 export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef, onChange, onCursor, onNavigate, onHeadings, onActiveHeading, onSaveImage, onCopied }: Props) {
   const quietUntil = useRef({ editor: 0, preview: 0 })
   const split = mode === 'split'
+  const positions = useRef(new Map<string, number>()).current
+  useEffect(() => {
+    for (const path of positions.keys()) if (!livePaths.includes(path)) positions.delete(path)
+  }, [livePaths, positions])
 
   function fromEditor(line: number) {
     if (!split || performance.now() < quietUntil.current.editor) return
@@ -263,6 +269,7 @@ export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef
           onActiveHeading={onActiveHeading}
           onScrollLine={fromPreview}
           onCopied={onCopied}
+          positions={positions}
           onToggleTask={(line) => {
             const next = toggleTaskAtLine(tab.draft, line)
             if (next !== null) onChange(tab.path, next)

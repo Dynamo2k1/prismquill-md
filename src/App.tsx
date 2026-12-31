@@ -150,9 +150,9 @@ export default function App() {
         if (cancelled) return
         lib.setLibrary(initial.library)
         lib.setRecent(recent)
-        await tabs.restore(initial.session)
+        await tabs.restore(initial.session, initial.drafts)
         if (initial.opened) await showOpened(initial.opened)
-        else if (initial.session.tabs.length === 0 && initial.library.roots[0]) {
+        else if (initial.session.tabs.length === 0 && initial.drafts.length === 0 && initial.library.roots[0]) {
           const preferred = preferredDocument(initial.library.roots[0].tree)
           if (preferred) await openPath(preferred.path, { preview: true })
         }
@@ -319,7 +319,7 @@ export default function App() {
     })
   }, [defaultFolder, mode, notify, openPath, setLibrary, setMode])
 
-  const { renamePath, dropPaths } = tabs
+  const { renamePath, dropPaths, settle } = tabs
   const renameEntry = useCallback((target: string) => {
     const name = target.split(/[\\/]/).pop() ?? ''
     setDialog({
@@ -330,6 +330,7 @@ export default function App() {
       confirmLabel: 'Rename',
       submit: async (next) => {
         try {
+          await settle(target)
           const result = await window.prismquill.renameEntry(target, next)
           setLibrary(result.library)
           setDialog(null)
@@ -339,13 +340,16 @@ export default function App() {
         }
       },
     })
-  }, [notify, renamePath, setLibrary])
+  }, [notify, renamePath, setLibrary, settle])
 
   const deleteEntry = useCallback(async (target: string, kind: 'file' | 'directory') => {
     const name = target.split(/[\\/]/).pop() ?? target
-    const message = kind === 'directory' ? `Move the folder “${name}” and everything in it to the trash?` : `Move “${name}” to the trash?`
+    const unsaved = tabs.tabs.filter((tab) => isDirty(tab) && isWithinPath(target, tab.path)).length
+    const warning = unsaved === 0 ? '' : kind === 'file' ? ' Your unsaved edits will be lost.' : ` Unsaved edits in ${unsaved} open document${unsaved === 1 ? '' : 's'} will be lost.`
+    const message = `${kind === 'directory' ? `Move the folder “${name}” and everything in it to the trash?` : `Move “${name}” to the trash?`}${warning}`
     if (!window.confirm(message)) return
     try {
+      await settle(target)
       const result = await window.prismquill.deleteEntry(target)
       setLibrary(result.library)
       dropPaths((path) => isWithinPath(target, path))
@@ -353,7 +357,7 @@ export default function App() {
     } catch (error) {
       notify('error', errorMessage(error, 'Could not delete it.'))
     }
-  }, [dropPaths, notify, setLibrary])
+  }, [dropPaths, notify, setLibrary, settle, tabs.tabs])
 
   const openExplorerMenu = useCallback((target: ExplorerTarget, x: number, y: number) => {
     const folder = target.kind === 'directory' ? target.path : parentDirectory(target.path)
@@ -451,21 +455,25 @@ export default function App() {
     'export-pdf': () => void exportAs('pdf'),
     search: () => { if (library.roots.length > 0) showSearch() },
     shortcuts: () => setShortcutsOpen(true),
+    'save-and-close': () => void tabs.saveAll().then((clean) => { if (clean) void window.prismquill.closeWindow() }),
+    'save-and-reload': () => void tabs.saveAll().then((clean) => { if (clean) void window.prismquill.reloadWindow() }),
   }
 
   // Shortcuts are handled here (and also listed in the app menu for discoverability). preventDefault stops
   // Electron from firing the matching menu accelerator; the timestamp guard covers any duplicate delivery.
-  const lastAction = useRef({ action: '', at: 0 })
-  const runAction = useCallback((action: MenuAction) => {
+  const lastAction = useRef({ action: '', source: '', at: 0 })
+  const runAction = useCallback((action: MenuAction, source: 'app' | 'menu' = 'app') => {
     const now = performance.now()
-    if (lastAction.current.action === action && now - lastAction.current.at < 150) return
-    lastAction.current = { action, at: now }
+    const last = lastAction.current
+    if (last.action === action && last.source !== source && now - last.at < 150) return
+    lastAction.current = { action, source, at: now }
     menuHandlers.current[action]?.()
   }, [])
 
-  useEffect(() => window.prismquill.onMenuAction(runAction), [runAction])
+  useEffect(() => window.prismquill.onMenuAction((action) => runAction(action, 'menu')), [runAction])
 
-  const overlayOpen = palette !== null || shortcutsOpen || menu !== null || dialog !== null
+  const modalOpen = shortcutsOpen || menu !== null || dialog !== null
+  const overlayOpen = palette !== null || modalOpen
   useEffect(() => {
     function handleKeyboard(event: KeyboardEvent) {
       if (event.key === 'Escape' && focusMode && !overlayOpen) {
@@ -477,11 +485,11 @@ export default function App() {
       if (!action) return
       event.preventDefault()
       event.stopPropagation()
-      runAction(action)
+      if (!modalOpen) runAction(action)
     }
     window.addEventListener('keydown', handleKeyboard, true)
     return () => window.removeEventListener('keydown', handleKeyboard, true)
-  }, [focusMode, overlayOpen, runAction])
+  }, [focusMode, modalOpen, overlayOpen, runAction])
 
   useEffect(() => window.prismquill.onOpenRequest((targetPath) => {
     void acceptOpen(targetPath).then(showOpened)
@@ -609,11 +617,11 @@ export default function App() {
                     name={activeTab.name}
                     onReload={() => void tabs.reloadFromDisk(activeTab.path)}
                     onKeep={() => void tabs.keepLocal(activeTab.path)}
-                    onClose={() => dropPaths((path) => path === activeTab.path)}
+                    onClose={() => { tabs.closeTab(activeTab.path) }}
                   />
                 )}
                 <div className="document-body">
-                  <ErrorBoundary key={activeTab.path}>
+                  <ErrorBoundary resetKey={activeTab.path}>
                   <DocumentPane
                     tab={activeTab}
                     mode={mode}
@@ -710,6 +718,9 @@ const SHORTCUTS: Array<[string, MenuAction]> = [
   ['ctrl+shift+enter', 'toggle-focus'],
   ['ctrl+shift+f', 'search'],
   ['ctrl+/', 'shortcuts'],
+  // Layouts where / needs Shift and \ needs AltGr, such as German.
+  ['ctrl+shift+/', 'shortcuts'],
+  ['ctrl+alt+\\', 'toggle-sidebar'],
   ['f5', 'refresh'],
 ]
 
@@ -717,7 +728,10 @@ const SHORTCUTS: Array<[string, MenuAction]> = [
 const EDITOR_OWNED = new Set(['ctrl+b'])
 
 function shortcutFor(event: KeyboardEvent): MenuAction | null {
-  const combo = [event.ctrlKey || event.metaKey ? 'ctrl' : '', event.shiftKey ? 'shift' : '', event.altKey ? 'alt' : '', event.key.toLocaleLowerCase()]
+  // On non-Latin layouts (Cyrillic, Greek, Arabic…) use the letter printed on the physical key.
+  const letter = /^Key([A-Z])$/.exec(event.code)
+  const key = letter && !/^[\x20-\x7e]$/.test(event.key) && event.key.length === 1 ? letter[1] : event.key
+  const combo = [event.ctrlKey || event.metaKey ? 'ctrl' : '', event.shiftKey ? 'shift' : '', event.altKey ? 'alt' : '', key.toLowerCase()]
     .filter(Boolean)
     .join('+')
   if (EDITOR_OWNED.has(combo) && event.target instanceof Element && event.target.closest('.cm-editor')) return null

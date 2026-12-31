@@ -11,6 +11,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 1200,
   },
   test: {
+    include: ['src/**/*.test.{ts,tsx}', 'electron/**/*.test.mjs'],
     environment: 'jsdom',
     setupFiles: './src/test/setup.ts',
   },

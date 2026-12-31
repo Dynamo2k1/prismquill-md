@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { defaultKeymap, history, historyKeymap, indentLess } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
@@ -99,8 +99,19 @@ const prismHighlight = HighlightStyle.define([
 ])
 
 function insertSpaces(view: EditorView) {
+  if (view.state.selection.ranges.some((range) => !range.empty)) return indentMore(view)
   view.dispatch(view.state.replaceSelection('  '), { scrollIntoView: true, userEvent: 'input' })
   return true
+}
+
+/** The smallest single replacement that turns one text into the other. */
+export function changedRange(before: string, after: string) {
+  const shortest = Math.min(before.length, after.length)
+  let from = 0
+  while (from < shortest && before[from] === after[from]) from += 1
+  let tail = 0
+  while (tail < shortest - from && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1
+  return { from, to: before.length - tail, insert: after.slice(from, after.length - tail) }
 }
 
 function cursorOf(state: EditorState): CursorPosition {
@@ -143,6 +154,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
       highlightActiveLine(),
       history(),
       drawSelection(),
+      EditorState.allowMultipleSelections.of(true),
       bracketMatching(),
       highlightSelectionMatches(),
       search({ top: true }),
@@ -200,8 +212,6 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
         if (update.docChanged || update.selectionSet) callbacks.current.onCursor(cursorOf(update.state))
       }),
     ]
-    // Keep the file's own line endings (CRLF is common on Windows) instead of normalizing to LF.
-    extensions.push(EditorState.lineSeparator.of(doc.includes('\r\n') ? '\r\n' : '\n'))
     return EditorState.create({ doc, extensions })
   }
 
@@ -242,7 +252,8 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
     const current = editor.state.doc.toString()
     if (current === value) return
     lastEmitted.current = value
-    editor.dispatch({ changes: { from: 0, to: current.length, insert: value }, annotations: externalSync.of(true) })
+    // Replace only what differs, so the cursor and the scroll position stay where they are.
+    editor.dispatch({ changes: changedRange(current, value), annotations: externalSync.of(true) })
   }, [path, value])
 
   useEffect(() => {

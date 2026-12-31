@@ -1,7 +1,7 @@
 import { Component, type ReactNode } from 'react'
 import { AlertTriangle } from 'lucide-react'
 
-type Props = { children: ReactNode; onReset?: () => void }
+type Props = { children: ReactNode; /** A new value clears a shown error. */ resetKey?: string; onReset?: () => void }
 type State = { error: Error | null }
 
 /** Keeps a rendering failure in one document from blanking the whole window. */
@@ -10,6 +10,10 @@ export class ErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(error: Error): State {
     return { error }
+  }
+
+  componentDidUpdate(previous: Props) {
+    if (this.state.error && previous.resetKey !== this.props.resetKey) this.setState({ error: null })
   }
 
   render() {
