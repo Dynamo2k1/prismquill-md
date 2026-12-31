@@ -6,6 +6,7 @@ const path = require('node:path')
 const { pathToFileURL, fileURLToPath } = require('node:url')
 const { pickEvictableRoot, validateEntryName, withMarkdownExtension, assetFileName } = require('./library-utils.cjs')
 const { readText, saveText, writeFileAtomic, createQueue } = require('./document-io.cjs')
+const { createHistory } = require('./history.cjs')
 const { createDraftStore } = require('./drafts.cjs')
 const { createSearcher } = require('./search.cjs')
 
@@ -77,6 +78,18 @@ function restrictSession() {
     const image = details.resourceType === 'image' && details.url.startsWith('https:') && remoteImagePages.has(details.webContentsId)
     respond({ cancel: !dictionary && !image && new URL(details.url).host !== developmentHost })
   })
+}
+
+/** Earlier versions of documents; a problem here never stops the user's work. */
+let historyStore = null
+let historyEnabled = true
+function documentHistory() {
+  historyStore ??= createHistory(path.join(app.getPath('userData'), 'history'))
+  return historyStore
+}
+async function recordVersion(documentPath, content, source) {
+  if (!historyEnabled || typeof content !== 'string') return
+  await documentHistory().record(documentPath, content, source).catch((error) => console.error('Could not keep a version:', error.message))
 }
 
 function drafts() {
@@ -553,12 +566,15 @@ async function saveDocument(request) {
       return { conflict: true, mtimeMs: stat.mtimeMs }
     }
   }
+  const before = missing || !historyEnabled ? null : await readText(canonical).then((current) => current.content, () => null)
   const saved = await saveText(canonical, request.content, {
     fallback: { encoding: request.encoding, eol: request.eol },
     convertToUtf8: request.convertToUtf8 === true,
   })
   if (saved.unencodable) return { unencodable: true, encoding: saved.encoding, conflict: false, mtimeMs: request.expectedMtimeMs }
   const updated = await fs.stat(canonical)
+  if (before !== request.content) await recordVersion(canonical, before, 'before')
+  await recordVersion(canonical, request.content, 'saved')
   return { conflict: false, mtimeMs: updated.mtimeMs, encoding: saved.encoding, eol: saved.eol }
 }
 
@@ -681,6 +697,7 @@ async function renameEntry(targetPath, name) {
   const taken = await fs.lstat(target).catch(() => null)
   if (taken && !(taken.ino === stat.ino && taken.dev === stat.dev && target.toLowerCase() === canonical.toLowerCase())) throw new Error(`${next} already exists.`)
   await fs.rename(canonical, target)
+  await documentHistory().move(canonical, target).catch(() => {})
   return { library: await rescanRootFor(target), path: target }
 }
 
@@ -891,6 +908,7 @@ function installMenu() {
         item('Close Tab', 'CmdOrCtrl+W', 'close-tab'),
         item('Reopen Closed Tab', 'CmdOrCtrl+Shift+T', 'reopen-tab'),
         { type: 'separator' },
+        item('Version History…', null, 'history'),
         item('Refresh Library', 'F5', 'refresh'),
         { type: 'separator' },
         item('Settings…', 'Ctrl+,', 'settings'),
@@ -1051,6 +1069,14 @@ handle('library:initial', async () => {
   discardingDrafts = false
   return { library: serializeLibrary(), session: sessionSnapshot(), opened, drafts: recovered }
 })
+handle('history:enable', (_event, enabled) => { historyEnabled = enabled !== false })
+handle('history:record', async (_event, documentPath, content, source) => {
+  if (!['before', 'outside', 'discarded'].includes(source)) throw new Error('Invalid version.')
+  await recordVersion(await assertAllowed(documentPath), content, source)
+})
+handle('history:list', async (_event, documentPath) => documentHistory().list(await assertAllowed(documentPath)))
+handle('history:read', async (_event, documentPath, id) => documentHistory().read(await assertAllowed(documentPath), id))
+handle('history:clear', () => documentHistory().clear())
 handle('draft:save', (_event, draft) => {
   if (!draft || typeof draft.path !== 'string' || typeof draft.draft !== 'string') throw new Error('Invalid draft.')
   if (discardingDrafts || !rootContaining(draft.path)) return undefined

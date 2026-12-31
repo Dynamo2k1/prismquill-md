@@ -4,10 +4,11 @@ import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-mar
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { highlightSelectionMatches, search, openSearchPanel, searchKeymap } from '@codemirror/search'
-import { Annotation, EditorSelection, EditorState, type Extension } from '@codemirror/state'
-import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
+import { Annotation, EditorSelection, EditorState, StateEffect, StateField, type Extension } from '@codemirror/state'
+import { Decoration, drawSelection, EditorView, type DecorationSet, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import type { CursorPosition } from '../types'
+import type { LineChange } from '../lib/changes'
 import { linkPaste, runFormat, type FormatCommand } from '../lib/editorCommands'
 
 export type EditorHandle = {
@@ -24,6 +25,8 @@ type Props = {
   path: string
   value: string
   livePaths: string[]
+  /** Lines another program changed. */
+  changes?: LineChange[]
   onChange: (path: string, value: string) => void
   onCursor: (position: CursorPosition) => void
   /** Reports the fractional 1-based source line at the top of the viewport while scrolling. */
@@ -39,6 +42,26 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 function imageFiles(list: FileList | null | undefined) {
   return Array.from(list ?? []).filter((file) => IMAGE_EXTENSIONS[file.type])
 }
+
+const showChanges = StateEffect.define<LineChange[]>()
+const changedLine = Decoration.line({ class: 'cm-changed-line' })
+const removedLine = Decoration.line({ class: 'cm-removed-line' })
+const changeMarks = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(marks, transaction) {
+    let next = marks.map(transaction.changes)
+    for (const effect of transaction.effects) {
+      if (!effect.is(showChanges)) continue
+      const { doc } = transaction.state
+      const ranges = effect.value.flatMap(({ from, to }) => to < from
+        ? [removedLine.range(doc.line(Math.min(from, doc.lines)).from)]
+        : Array.from({ length: Math.min(to, doc.lines) - from + 1 }, (_, index) => changedLine.range(doc.line(from + index).from)))
+      next = Decoration.set(ranges, true)
+    }
+    return next
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
 
 function topLine(view: EditorView) {
   const scroller = view.scrollDOM
@@ -122,7 +145,7 @@ function cursorOf(state: EditorState): CursorPosition {
   return { line: line.number, column: head - line.from + 1 }
 }
 
-export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, value, livePaths, onChange, onCursor, onScrollLine, onSaveImage }, ref) {
+export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, value, livePaths, changes, onChange, onCursor, onScrollLine, onSaveImage }, ref) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const states = useRef(new Map<string, { state: EditorState; scrollTop: number }>())
@@ -166,6 +189,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
       markdown({ base: markdownLanguage, codeLanguages: languages }),
       syntaxHighlighting(prismHighlight),
       prismTheme,
+      changeMarks,
       placeholder('Start writing Markdown…'),
       EditorView.domEventHandlers({
         paste(event, editor) {
@@ -260,6 +284,12 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
     // Replace only what differs, so the cursor and the scroll position stay where they are.
     editor.dispatch({ changes: changedRange(current, value), annotations: externalSync.of(true) })
   }, [path, value])
+
+  useEffect(() => {
+    const editor = view.current
+    if (!editor || currentPath.current !== path) return
+    if (changes?.length || editor.state.field(changeMarks).size > 0) editor.dispatch({ effects: showChanges.of(changes ?? []) })
+  }, [changes, path])
 
   useEffect(() => {
     const live = new Set(livePaths)

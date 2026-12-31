@@ -1,0 +1,48 @@
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { createRequire } from 'node:module'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+
+const { createHistory } = createRequire(import.meta.url)('./history.cjs')
+let directory
+let time
+beforeEach(async () => { directory = await fs.mkdtemp(path.join(os.tmpdir(), 'prismquill-history-')); time = 1_000_000 })
+afterEach(() => fs.rm(directory, { recursive: true, force: true }))
+const create = (options = {}) => createHistory(directory, { now: () => time, ...options })
+
+it('keeps versions, merges quick saves, and ignores repeats', async () => {
+  const history = create()
+  await history.record('/a.md', 'original', 'opened')
+  await history.record('/a.md', 'one', 'saved')
+  time += 1000
+  await history.record('/a.md', 'two', 'saved')
+  await history.record('/a.md', 'two', 'outside')
+  time += 200_000
+  await history.record('/a.md', 'three', 'saved')
+  const versions = await history.list('/a.md')
+  expect(versions.map((version) => version.source)).toEqual(['saved', 'saved', 'opened'])
+  expect(await Promise.all(versions.map((version) => history.read('/a.md', version.id)))).toEqual(['three', 'two', 'original'])
+  await expect(history.read('/a.md', '../index')).rejects.toThrow('no longer kept')
+  expect((await fs.readdir(path.join(directory, (await fs.readdir(directory))[0]))).length).toBe(4)
+})
+
+it('limits age, number and size', async () => {
+  const history = create({ maxVersions: 3, maxAgeMs: 1000, maxFileBytes: 10 })
+  for (const text of ['1', '2', '3', '4']) { time += 1; await history.record('/a.md', text, 'outside') }
+  expect(await history.list('/a.md')).toHaveLength(3)
+  time += 5000
+  await history.record('/a.md', '5', 'outside')
+  await history.record('/a.md', 'far too long to keep', 'outside')
+  expect(await history.list('/a.md')).toHaveLength(1)
+})
+
+it('follows renamed folders', async () => {
+  const history = create()
+  await history.record(path.join('/lib', 'old', 'a.md'), 'x', 'saved')
+  await history.record(path.join('/lib', 'older.md'), 'y', 'saved')
+  await history.move(path.join('/lib', 'old'), path.join('/lib', 'new'))
+  expect(await history.list(path.join('/lib', 'new', 'a.md'))).toHaveLength(1)
+  expect(await history.list(path.join('/lib', 'old', 'a.md'))).toHaveLength(0)
+  expect(await history.list(path.join('/lib', 'older.md'))).toHaveLength(1)
+})

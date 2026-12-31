@@ -42,6 +42,7 @@ export function SettingsDialog({ preferences, onChange, autosave, onToggleAutosa
   const panel = useRef<HTMLDivElement>(null)
   const [languages, setLanguages] = useState<string[]>([])
   const [spelling, setSpelling] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
+  const [cleared, setCleared] = useState(false)
   useDialogFocus(panel)
   useEffect(() => { panel.current?.focus() }, [])
   useEffect(() => { void window.prismquill.spellcheckLanguages().then(setLanguages) }, [])
@@ -93,6 +94,14 @@ export function SettingsDialog({ preferences, onChange, autosave, onToggleAutosa
           </section>
           <section>
             <h3>Privacy</h3>
+            <Switch label="Keep earlier versions" hint="Up to 60 versions of each document for 60 days, only on this computer." checked={preferences.history}
+              onChange={(history) => { void window.prismquill.enableHistory(history); onChange({ history }) }} />
+            <div className="setting">
+              <span>Kept versions<small>{cleared ? 'All kept versions were deleted.' : 'Your documents themselves are not touched.'}</small></span>
+              <button className="ghost-button" disabled={cleared} onClick={() => {
+                if (window.confirm('Delete all kept versions of all documents? This cannot be undone.')) void window.prismquill.clearHistory().then(() => setCleared(true))
+              }}>Delete all versions</button>
+            </div>
             <Switch label="Show images from the internet" hint="Loading one tells its server that you opened the file." checked={remoteImages} onChange={onRemoteImages} />
           </section>
         </div>

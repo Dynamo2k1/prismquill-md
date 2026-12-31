@@ -6,10 +6,12 @@ export type Preferences = {
   editorFontSize: number
   /** Language code of the spell checker, or empty when it is off. */
   spellcheck: string
+  /** Keep earlier versions of documents on this computer. */
+  history: boolean
 }
 
 export const DEFAULTS: Preferences = {
-  theme: 'system', readingFont: 'sans', readingWidth: 'normal', lineSpacing: 'normal', editorFontSize: 13.5, spellcheck: '',
+  theme: 'system', readingFont: 'sans', readingWidth: 'normal', lineSpacing: 'normal', editorFontSize: 13.5, spellcheck: '', history: true,
 }
 
 export const EDITOR_FONT_SIZES = [12, 13.5, 15, 17, 20, 24]
@@ -39,6 +41,7 @@ export function parsePreferences(saved: string | null, legacyDark: string | null
   }
   if (EDITOR_FONT_SIZES.includes(values.editorFontSize as number)) result.editorFontSize = values.editorFontSize as number
   if (typeof values.spellcheck === 'string' && /^[A-Za-z-]{0,12}$/.test(values.spellcheck)) result.spellcheck = values.spellcheck
+  if (typeof values.history === 'boolean') result.history = values.history
   return result
 }
 

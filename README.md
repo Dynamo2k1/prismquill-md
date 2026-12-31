@@ -24,7 +24,9 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 - Keep the editor and preview aligned line by line in **Split** mode, in both scroll directions
 - **Search the text of every file** in the library (`Ctrl + Shift + F`), with match case, whole word, and regular expressions
 - Create, rename, and delete files and folders from the explorer's right-click menu (deleting moves to the system trash)
-- **Reload open files automatically** when they change on disk, keeping your cursor in place; a banner asks before replacing unsaved edits
+- **See what another program changed**: when an AI assistant, a script, or a sync tool edits an open file, it reloads in place, the changed parts are marked, and you can step through them or compare before and after
+- **Go back in time** with local version history (Command palette → *Version history*); kept only on your computer, and you can turn it off
+- **Keep your unsaved edits** when the file changes underneath you; a banner asks which version to use, and the other one stays in the history
 - **Recover unsaved edits** after a crash, and save files in one step so they are never left half-written
 - **Leave files as they are**: encoding, byte order mark, and line endings are kept, so only the lines you edit change
 - Turn on **autosave** from the status bar

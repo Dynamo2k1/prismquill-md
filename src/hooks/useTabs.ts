@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { changedLines } from '../lib/changes'
 import { errorMessage } from '../lib/errors'
 import type { Draft, MarkdownDocument, SessionState, Tab } from '../types'
 
@@ -16,6 +17,19 @@ function isAtOrUnder(base: string, candidate: string) {
 
 function fileName(path: string) {
   return path.split(/[\\/]/).pop() ?? path
+}
+
+/** Keeps the text before and after an outside change, and finds what is different for the reader. */
+function outsideChange(tab: Tab, content: string, discarded = false): Pick<Tab, 'changes'> {
+  const previous = tab.missing ? '' : discarded ? tab.draft : tab.content
+  if (previous === content) return { changes: tab.changes }
+  void window.prismquill.recordVersion(tab.path, previous, discarded ? 'discarded' : 'before')
+    .then(() => window.prismquill.recordVersion(tab.path, content, 'outside'))
+    .catch(() => undefined)
+  // Several changes in a row add up until the reader dismisses them.
+  const before = discarded ? previous : tab.changes?.before ?? previous
+  const lines = changedLines(before, content)
+  return { changes: lines.length > 0 ? { before, lines } : undefined }
 }
 
 export function useTabs(notify: Notify) {
@@ -96,7 +110,7 @@ export function useTabs(notify: Notify) {
   }, [setTabs])
 
   const updateDraft = useCallback((path: string, draft: string) => {
-    setTabs((current) => current.map((tab) => tab.path === path ? { ...tab, draft, preview: false } : tab))
+    setTabs((current) => current.map((tab) => tab.path === path ? { ...tab, draft, preview: false, changes: draft === tab.draft ? tab.changes : undefined } : tab))
   }, [setTabs])
 
   const removeTabs = useCallback((paths: Set<string>) => {
@@ -231,7 +245,8 @@ export function useTabs(notify: Notify) {
         // A save that finished meanwhile already knows a newer version.
         if (!latest || saves.current.has(path) || latest.mtimeMs > document.mtimeMs) continue
         if (!isDirty(latest) || latest.draft === document.content) {
-          patchTab(path, () => ({ ...document, draft: document.content, external: undefined, missing: undefined }))
+          const change = outsideChange(latest, document.content)
+          patchTab(path, () => ({ ...document, draft: document.content, external: undefined, missing: undefined, ...change }))
         } else if (latest.content === document.content && !latest.missing) {
           patchTab(path, () => ({ mtimeMs: document.mtimeMs, external: undefined }))
         } else {
@@ -245,12 +260,16 @@ export function useTabs(notify: Notify) {
   const reloadFromDisk = useCallback(async (path: string) => {
     try {
       const document = await window.prismquill.readDocument(path)
-      patchTab(path, () => ({ ...document, draft: document.content, external: undefined, missing: undefined }))
+      const tab = tabsRef.current.find((candidate) => candidate.path === path)
+      const change = tab ? outsideChange(tab, document.content, isDirty(tab)) : {}
+      patchTab(path, () => ({ ...document, draft: document.content, external: undefined, missing: undefined, ...change }))
       forgetDraft(path)
     } catch (error) {
       notify('error', errorMessage(error, 'Could not reload document.'))
     }
   }, [forgetDraft, notify, patchTab])
+
+  const dismissChanges = useCallback((path: string) => patchTab(path, () => ({ changes: undefined })), [patchTab])
 
   /** Keeps local edits; the next save overwrites the disk version without another prompt. */
   const keepLocal = useCallback(async (path: string) => {
@@ -375,6 +394,7 @@ export function useTabs(notify: Notify) {
     syncExternal,
     reloadFromDisk,
     keepLocal,
+    dismissChanges,
     renamePath,
     dropPaths,
     settle,

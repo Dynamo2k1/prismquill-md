@@ -1,3 +1,5 @@
+import type { LineChange } from './lib/changes'
+
 export type TreeNode = {
   kind: 'file' | 'directory'
   name: string
@@ -71,7 +73,11 @@ export type Tab = MarkdownDocument & {
   external?: 'changed' | 'deleted'
   /** The file is gone and the user chose to keep editing; saving creates it again. */
   missing?: boolean
+  /** What another program changed since the user last looked, until they dismiss it or edit the text. */
+  changes?: { before: string; lines: LineChange[] }
 }
+
+export type Version = { id: string; time: number; size: number; source: 'saved' | 'before' | 'outside' | 'discarded' }
 
 export type RecentItem = {
   kind: 'file' | 'directory'
@@ -138,6 +144,7 @@ export type MenuAction =
   | 'shortcuts'
   | 'find'
   | 'settings'
+  | 'history'
   | 'go-back'
   | 'go-forward'
   | 'save-and-close'
@@ -217,6 +224,12 @@ export type PrismQuillApi = {
   setSpellcheck: (language: string) => Promise<void>
   customStyles: () => Promise<string>
   openCustomStyles: () => Promise<void>
+  enableHistory: (enabled: boolean) => Promise<void>
+  recordVersion: (path: string, content: string, source: 'before' | 'outside' | 'discarded') => Promise<void>
+  /** Newest first. */
+  listVersions: (path: string) => Promise<Version[]>
+  readVersion: (path: string, id: string) => Promise<string>
+  clearHistory: () => Promise<void>
   openTour: () => Promise<OpenResult>
   exportDocument: (request: ExportRequest) => Promise<{ path: string } | null>
   saveAsset: (currentFile: string, bytes: Uint8Array, extension: string) => Promise<string>

@@ -13,6 +13,8 @@ import { Toast, type ToastMessage } from './components/Toast'
 import { Toolbar } from './components/Toolbar'
 import { ContextMenu, type MenuItem } from './components/ContextMenu'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { ChangesBar } from './components/ChangesBar'
+import { HistoryDialog } from './components/HistoryDialog'
 import { ChangedBanner, InputDialog, ShortcutSheet, type ShortcutGroup } from './components/Dialogs'
 import { usePreferences } from './hooks/usePreferences'
 import { isDirty, useTabs } from './hooks/useTabs'
@@ -103,6 +105,7 @@ export default function App() {
   const [focusMode, setFocusMode] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [historyFor, setHistoryFor] = useState<{ path: string; before?: string } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -237,6 +240,7 @@ export default function App() {
 
   // The saved spell check language, and the user's own styles, which are read again when they come back from editing them.
   useEffect(() => {
+    void window.prismquill.enableHistory(preferences.history)
     if (preferences.spellcheck) void window.prismquill.setSpellcheck(preferences.spellcheck).catch(() => undefined)
     const style = document.createElement('style')
     document.head.append(style)
@@ -539,6 +543,7 @@ export default function App() {
     search: () => { if (library.roots.length > 0) showSearch() },
     shortcuts: () => setShortcutsOpen(true),
     settings: () => setSettingsOpen(true),
+    history: () => { if (activeTab) setHistoryFor({ path: activeTab.path }) },
     find: () => { if (mode !== 'edit') previewRef.current?.find() },
     'go-back': () => void travel('back'),
     'go-forward': () => void travel('forward'),
@@ -559,7 +564,7 @@ export default function App() {
 
   useEffect(() => window.prismquill.onMenuAction((action) => runAction(action, 'menu')), [runAction])
 
-  const modalOpen = shortcutsOpen || menu !== null || dialog !== null || settingsOpen
+  const modalOpen = shortcutsOpen || menu !== null || dialog !== null || settingsOpen || historyFor !== null
   const overlayOpen = palette !== null || modalOpen
   useEffect(() => {
     function handleKeyboard(event: KeyboardEvent) {
@@ -623,6 +628,7 @@ export default function App() {
       { id: 'focus', group: 'View', label: focusMode ? 'Leave focus mode' : 'Focus mode', shortcut: 'Ctrl+Shift+Enter', run: run('toggle-focus') },
       { id: 'sidebar', group: 'View', label: 'Toggle sidebar', shortcut: 'Ctrl+\\', run: run('toggle-sidebar') },
       { id: 'outline', group: 'View', label: 'Toggle outline', shortcut: 'Ctrl+Shift+L', run: run('toggle-outline') },
+      hasDocument && { id: 'history', group: 'File', label: 'Version history…', run: run('history') },
       { id: 'settings', group: 'App', label: 'Settings', shortcut: 'Ctrl+,', run: run('settings') },
       { id: 'theme', group: 'View', label: dark ? 'Switch to light theme' : 'Switch to dark theme', run: () => changePreferences({ theme: dark ? 'light' : 'dark' }) },
       { id: 'bigger', group: 'View', label: 'Larger reading text', run: () => setReadingScale((current) => Math.min(1.5, Math.round((current + 0.1) * 10) / 10)) },
@@ -711,6 +717,17 @@ export default function App() {
                     onClose={() => { tabs.closeTab(activeTab.path) }}
                   />
                 )}
+                {activeTab.changes && !activeTab.external && (
+                  <ChangesBar
+                    changes={activeTab.changes.lines}
+                    onShow={(line) => {
+                      if (mode !== 'edit') previewRef.current?.scrollToLine(Math.max(1, line - 2), true)
+                      if (mode !== 'preview') editorRef.current?.showLine(Math.max(1, line - 2))
+                    }}
+                    onCompare={() => setHistoryFor({ path: activeTab.path, before: activeTab.changes?.before })}
+                    onDismiss={() => tabs.dismissChanges(activeTab.path)}
+                  />
+                )}
                 <div className="document-body">
                   <ErrorBoundary resetKey={activeTab.path}>
                   <DocumentPane
@@ -773,6 +790,20 @@ export default function App() {
           onClose={() => { setPalette(null); editorRef.current?.focus() }}
           onOpen={(path) => { setPalette(null); void tabs.openPath(path, { preview: false }) }}
           onGoToLine={hasDocument ? jumpToLine : undefined}
+        />
+      )}
+      {historyFor && activeTab?.path === historyFor.path && (
+        <HistoryDialog
+          path={activeTab.path}
+          name={activeTab.name}
+          current={activeTab.draft}
+          before={historyFor.before}
+          onRestore={(content) => {
+            tabs.updateDraft(activeTab.path, content)
+            setHistoryFor(null)
+            notify('success', 'Restored. Save to keep it, or undo in the editor.')
+          }}
+          onClose={() => setHistoryFor(null)}
         />
       )}
       {settingsOpen && (

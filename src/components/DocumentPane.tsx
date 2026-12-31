@@ -6,6 +6,7 @@ import { patchPreview } from '../lib/patchPreview'
 import { useRenderedMarkdown } from '../hooks/useRenderedMarkdown'
 import { FindBar } from './FindBar'
 import { renderMermaidBlocks } from '../lib/mermaid'
+import { markChanges } from '../lib/changes'
 import { permitRemoteImages } from '../lib/remoteImages'
 import { Editor, type EditorHandle } from './Editor'
 import { FormatBar } from './FormatBar'
@@ -68,6 +69,11 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
     else article.current.innerHTML = html
     shownPath.current = tab.path
   }, [html, tab.path])
+
+  const changedLines = tab.changes?.lines
+  useLayoutEffect(() => {
+    if (article.current) markChanges(article.current, changedLines ?? [])
+  }, [changedLines, html, tab.path])
 
   /** Source-line anchors with their offsets inside the scroller, measured lazily and dropped on layout change. */
   function lineAnchors(): Anchor[] {
@@ -309,6 +315,7 @@ export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef
           path={tab.path}
           value={tab.draft}
           livePaths={livePaths}
+          changes={tab.changes?.lines}
           onChange={onChange}
           onCursor={onCursor}
           onScrollLine={fromEditor}
