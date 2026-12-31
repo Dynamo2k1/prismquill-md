@@ -24,4 +24,4 @@ jobs:
       - name: Test and build
         run: npm run check
       - name: Test the running app
-        run: xvfb-run -a npm run test:e2e
+        run: xvfb-run -a -s "-screen 0 1440x1000x24 -noreset" npm run test:e2e

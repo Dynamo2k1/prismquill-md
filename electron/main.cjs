@@ -1120,5 +1120,6 @@ app.on('will-quit', (event) => {
   if (shutdownDone) return
   event.preventDefault()
   shutdownDone = true
-  finishBeforeQuit().catch(() => {}).finally(() => app.quit())
+  // Electron ignores a quit requested while it still handles this one, so wait for the next turn.
+  finishBeforeQuit().catch(() => {}).finally(() => setImmediate(() => app.quit()))
 })

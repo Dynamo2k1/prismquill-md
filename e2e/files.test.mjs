@@ -86,3 +86,17 @@ test('a new empty folder shows up in the explorer', async () => {
   await page.keyboard.press('Enter')
   await page.locator('.tree-folder', { hasText: 'Ideas' }).waitFor()
 })
+
+for (const [name, leave] of [
+  ['closing the window', ({ BrowserWindow }) => { setTimeout(() => BrowserWindow.getAllWindows()[0].close(), 20) }],
+  ['Quit', ({ app }) => { setTimeout(() => app.quit(), 20) }],
+]) {
+  test(`${name} ends the app, also when there is nothing left to save`, async () => {
+    const { app, page } = await start({ 'README.md': '# Home\n' })
+    await page.locator('.markdown-body h1').waitFor()
+    await page.waitForTimeout(2500)
+    const exited = new Promise((resolve) => app.process().once('exit', () => resolve(true)))
+    await app.evaluate(leave)
+    assert.ok(await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000, false))]), 'no process stays behind')
+  })
+}
