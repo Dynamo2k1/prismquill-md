@@ -27,5 +27,5 @@ export function useRenderedMarkdown(source: string, path: string, remoteImages: 
     return () => window.clearTimeout(timer)
   }, [path, shown, source])
 
-  return html
+  return { html, upToDate: current === source }
 }

@@ -64,7 +64,7 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
     return () => { current = false; void permitRemoteImages(false).catch(() => undefined) }
   }, [remoteImages, tab.path])
   const showImages = remoteImages && permitted === tab.path
-  const html = useRenderedMarkdown(tab.draft, tab.path, showImages)
+  const { html, upToDate } = useRenderedMarkdown(tab.draft, tab.path, showImages)
   const shownPath = useRef<string | null>(null)
 
   useLayoutEffect(() => {
@@ -86,8 +86,8 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
 
   const changedLines = tab.changes?.lines
   useLayoutEffect(() => {
-    if (article.current) markChanges(article.current, changedLines ?? [])
-  }, [changedLines, html, tab.path])
+    if (article.current) markChanges(article.current, upToDate ? changedLines ?? [] : [])
+  }, [changedLines, html, tab.path, upToDate])
 
   /** Source-line anchors with their offsets inside the scroller, measured lazily and dropped on layout change. */
   function lineAnchors(): Anchor[] {

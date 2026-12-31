@@ -16,6 +16,7 @@ test('changes by another program are marked, can be compared, and undone', async
   await page.locator('.markdown-body h1').waitFor()
   await workspace.write('README.md', text.replace('Intro stays.', 'Intro was rewritten.').replace('- item 40', '- item forty'))
   await page.locator('.changes-bar', { hasText: '2 changes' }).waitFor()
+  await page.locator('.changed-block').first().waitFor()
   assert.deepEqual(await page.locator('.changed-block').allInnerTexts(), ['Intro was rewritten.', 'item forty'])
   await page.getByRole('button', { name: 'Next change' }).click()
   await page.getByRole('button', { name: 'Next change' }).click()
