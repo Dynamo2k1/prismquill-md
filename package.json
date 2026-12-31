@@ -29,11 +29,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm test && npm run build && node --check electron/main.cjs && node --check electron/preload.cjs",
-    "package": "npm run build && electron-builder",
-    "package:appimage": "npm run build && electron-builder --linux AppImage",
-    "package:linux": "npm run build && electron-builder --linux",
-    "package:win": "npm run build && electron-builder --win",
-    "test:e2e": "node node_modules/electron/install.js && node --test --test-timeout=150000 --test-concurrency=2 \"e2e/*.test.mjs\""
+    "package": "npm run build && node scripts/licenses.mjs && electron-builder",
+    "package:appimage": "npm run build && node scripts/licenses.mjs && electron-builder --linux AppImage",
+    "package:linux": "npm run build && node scripts/licenses.mjs && electron-builder --linux",
+    "package:win": "npm run build && node scripts/licenses.mjs && electron-builder --win",
+    "test:e2e": "node node_modules/electron/install.js && node --test --test-timeout=150000 --test-concurrency=2 \"e2e/*.test.mjs\"",
+    "test:packaged": "node scripts/smoke-test.mjs"
   },
   "build": {
     "appId": "io.prismquill.md",
@@ -46,6 +47,7 @@
       "dist/**/*",
       "electron/**/*",
       "!electron/**/*.test.*",
+      "!node_modules",
       "build-resources/icon.png",
       "package.json"
     ],
@@ -95,7 +97,14 @@
         "name": "Markdown Document",
         "role": "Editor"
       }
-    ]
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    }
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.3",

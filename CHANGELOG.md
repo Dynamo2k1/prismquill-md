@@ -29,6 +29,8 @@
 - Images from the internet are blocked until allowed, per document
 - Documents have no other network access and no system permissions
 - Electron 45 and updated libraries
+- The app is about 220 MB smaller once installed, and cannot be started as a plain Node.js program
+- Releases come with checksums
 
 ## 0.1.0
 
