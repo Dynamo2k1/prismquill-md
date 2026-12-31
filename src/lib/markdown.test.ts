@@ -23,7 +23,7 @@ describe('renderMarkdown', () => {
 
   it('adds stable heading anchors', () => {
     expect(renderMarkdown('# Hello, World!', '/docs/README.md')).toContain('id="hello-world"')
-    expect(slugify('  ABI & Memory  ')).toBe('abi-memory')
+    expect(slugify('  ABI & Memory  ')).toBe('abi--memory')
   })
 
   it('keeps plain relative document links and drops script URLs', () => {
@@ -79,9 +79,50 @@ describe('renderMarkdown', () => {
   })
 
   it('toggles task checkboxes in the source', () => {
-    const source = '- [ ] one\r\n  - [x] two\r\nplain'
-    expect(toggleTaskAtLine(source, 1)).toBe('- [x] one\r\n  - [x] two\r\nplain')
-    expect(toggleTaskAtLine(source, 2)).toBe('- [ ] one\r\n  - [ ] two\r\nplain')
+    const source = '- [ ] one\n  - [x] two\nplain\n- - [ ] nested\n> 1. [ ] quoted'
+    expect(toggleTaskAtLine(source, 1)).toBe(source.replace('[ ] one', '[x] one'))
+    expect(toggleTaskAtLine(source, 2)).toBe(source.replace('[x] two', '[ ] two'))
     expect(toggleTaskAtLine(source, 3)).toBeNull()
+    expect(toggleTaskAtLine(source, 4)).toBe(source.replace('[ ] nested', '[x] nested'))
+    expect(toggleTaskAtLine(source, 5)).toBe(source.replace('[ ] quoted', '[x] quoted'))
+    expect(toggleTaskAtLine(source, 99)).toBeNull()
+  })
+
+  it('uses the same heading anchors as GitHub', () => {
+    expect(slugify('A & B')).toBe('a--b')
+    expect(slugify('my_func_name()')).toBe('my_func_name')
+    expect(slugify('हिन्दी')).toBe('हिन्दी')
+    expect(slugify('🚀')).toBe('section')
+    for (const name of ['Links', 'Images', 'Title', 'Location', 'Forms', 'Name']) {
+      expect(renderMarkdown(`# ${name}`, '/x.md')).toContain(`id="${name.toLowerCase()}"`)
+    }
+  })
+
+  it('keeps the text of a document that starts with a horizontal rule', () => {
+    const html = renderMarkdown('---\n\n# Title\n\nImportant: paragraph\n\n---\nrest', '/x.md')
+    expect(html).toContain('Important: paragraph')
+    expect(html).not.toContain('front-matter')
+    expect(parseFrontMatter('---\n# comment\ntitle: x\ntags:\n  - a\n- b\n---\n')?.entries[0]).toEqual(['title', 'x'])
+  })
+
+  it('hides comments and renders highlights', () => {
+    const html = renderMarkdown('a <!-- hidden --> b %%secret%% ==**key** idea== 1 == 2\n\n<!--\n\nmany\n\nlines\n-->\n\nend', '/x.md')
+    expect(html).not.toMatch(/hidden|secret|many|lines/)
+    expect(html).toContain('<mark><strong>key</strong> idea</mark> 1 == 2')
+    expect(html).toContain('end')
+    expect(renderMarkdown('`<!-- shown -->`', '/x.md')).toContain('shown')
+  })
+
+  it('does not contact remote servers unless allowed', () => {
+    const source = '![Badge](https://example.com/a.png "t")'
+    expect(renderMarkdown(source, '/x.md')).not.toContain('src=')
+    expect(renderMarkdown(source, '/x.md')).toContain('data-remote-image="https://example.com/a.png"')
+    expect(renderMarkdown(source, '/x.md', { remoteImages: true })).toContain('src="https://example.com/a.png"')
+  })
+
+  it('supports image sizes', () => {
+    const html = renderMarkdown('![Map|300x200](a.png) ![Plan 9](b.png)', '/x.md')
+    expect(html).toMatch(/alt="Map"[^>]*width="300"[^>]*height="200"/)
+    expect(html).toMatch(/alt="Plan 9"/)
   })
 })

@@ -8,8 +8,14 @@ import { full as markdownItEmoji } from 'markdown-it-emoji'
 import markdownItKatexModule from '@vscode/markdown-it-katex'
 import katex from 'katex'
 import { parseFrontMatter } from './frontMatter'
+import { hiddenComments, highlights } from './markdownSyntax'
 
-type RenderEnv = { currentFile: string }
+type RenderEnv = { currentFile: string; remoteImages: boolean }
+
+export type RenderOptions = {
+  /** Remote images tell their server that the document was opened, so they stay off until allowed. */
+  remoteImages?: boolean
+}
 
 // The KaTeX plugin is CommonJS with `exports.default`; bundlers disagree on whether the default import
 // is the function or the module object, so accept both.
@@ -68,13 +74,32 @@ function callouts(markdown: MarkdownItInstance) {
     }
   })
 
-  markdown.renderer.rules.blockquote_open = (tokens, index, options, _env, self) => {
+  markdown.renderer.rules.blockquote_open = (tokens, index, options, env, self) => {
     const token = tokens[index]
     if (!token.meta?.callout) return self.renderToken(tokens, index, options)
     const line = token.attrGet('data-line')
-    return `<div class="callout callout-${token.meta.callout}"${line ? ` data-line="${line}"` : ''}><p class="callout-title">${markdown.utils.escapeHtml(String(token.meta.title))}</p>\n`
+    return `<div class="callout callout-${token.meta.callout}"${line ? ` data-line="${line}"` : ''}><p class="callout-title">${markdown.renderInline(String(token.meta.title), env)}</p>\n`
   }
   markdown.renderer.rules.blockquote_close = (tokens, index, options, _env, self) => tokens[index].meta?.callout ? '</div>\n' : self.renderToken(tokens, index, options)
+}
+
+const highlightCache = new Map<string, string>()
+const mathCache = new Map<string, string>()
+
+/** Code and math rarely change between two keystrokes, but cost most of the rendering time. */
+function cached(cache: Map<string, string>, key: string, create: () => string) {
+  const known = cache.get(key)
+  if (known !== undefined) return known
+  const value = create()
+  if (cache.size >= 1000) cache.clear()
+  cache.set(key, value)
+  return value
+}
+
+const cachedKatex = {
+  ...katex,
+  renderToString: (source: string, options?: Parameters<typeof katex.renderToString>[1]) =>
+    cached(mathCache, `${options?.displayMode ? 'block' : 'inline'}\n${source}`, () => katex.renderToString(source, options)),
 }
 
 function createRenderer() {
@@ -85,7 +110,7 @@ function createRenderer() {
     breaks: false,
     highlight(code: string, language: string): string {
       if (language && hljs.getLanguage(language)) {
-        return hljs.highlight(code, { language, ignoreIllegals: true }).value
+        return cached(highlightCache, `${language}\n${code}`, () => hljs.highlight(code, { language, ignoreIllegals: true }).value)
       }
       return ''
     },
@@ -99,17 +124,23 @@ function createRenderer() {
     .use(markdownItFootnote)
     .use(markdownItEmoji)
     // The plugin bundles its own older KaTeX typings; the runtime API is the same.
-    .use(markdownItKatex, { katex: katex as unknown as NonNullable<Parameters<typeof markdownItKatex>[1]>['katex'], throwOnError: false, enableFencedBlocks: true })
+    .use(markdownItKatex, { katex: cachedKatex as unknown as NonNullable<Parameters<typeof markdownItKatex>[1]>['katex'], throwOnError: false, enableFencedBlocks: true })
+    .use(hiddenComments)
+    .use(highlights)
     .use(callouts)
     .use(sourceLines)
 
   const defaultImage = markdown.renderer.rules.image
   const renderImage: RendererRule = (tokens, index, options, env, self) => {
-    const { currentFile } = env as RenderEnv
+    const { currentFile, remoteImages } = env as RenderEnv
     const token = tokens[index]
     const sourceValue = String(token.attrGet('src') ?? '')
+    applyImageSize(token)
     if (isRelativeAsset(sourceValue)) {
       token.attrSet('src', `prismquill://asset/load?from=${encodeURIComponent(currentFile)}&src=${encodeURIComponent(sourceValue)}`)
+    } else if (/^https:/i.test(sourceValue) && !remoteImages) {
+      const label = self.renderInlineAsText(token.children ?? [], options, env) || 'Image'
+      return `<span class="remote-image" data-remote-image="${markdown.utils.escapeHtml(sourceValue)}" title="${markdown.utils.escapeHtml(sourceValue)}">${markdown.utils.escapeHtml(label)}</span>`
     } else if (!/^(?:https:|data:)/i.test(sourceValue)) {
       token.attrSet('src', '')
     }
@@ -141,6 +172,16 @@ function createRenderer() {
   return markdown
 }
 
+/** Obsidian's image sizes: `![Alt|300](map.png)` or `![Alt|300x200](map.png)`. */
+function applyImageSize(token: Token) {
+  const last = token.children?.at(-1)
+  const match = last?.type === 'text' ? /^(.*?)\|?(\d{1,4})(?:x(\d{1,4}))?$/.exec(last.content) : null
+  if (!last || !match || !(last.content.includes('|') || token.content === last.content && /\|/.test(token.content))) return
+  last.content = match[1]
+  token.attrSet('width', match[2])
+  if (match[3]) token.attrSet('height', match[3])
+}
+
 let renderer: MarkdownItInstance | null = null
 
 function frontMatterCard(entries: Array<[string, string]>, escape: (value: string) => string) {
@@ -149,14 +190,17 @@ function frontMatterCard(entries: Array<[string, string]>, escape: (value: strin
   return `<dl class="front-matter" data-line="1">${rows}</dl>`
 }
 
-export function renderMarkdown(source: string, currentFile: string): string {
+export function renderMarkdown(source: string, currentFile: string, { remoteImages = false }: RenderOptions = {}): string {
   renderer ??= createRenderer()
   const frontMatter = parseFrontMatter(source)
   const body = frontMatter ? frontMatter.body : source
-  const html = frontMatterCard(frontMatter?.entries ?? [], renderer.utils.escapeHtml) + renderer.render(body, { currentFile } satisfies RenderEnv)
+  const html = frontMatterCard(frontMatter?.entries ?? [], renderer.utils.escapeHtml) + renderer.render(body, { currentFile, remoteImages } satisfies RenderEnv)
 
   return DOMPurify.sanitize(html, {
-    ADD_ATTR: ['loading', 'data-line'],
+    ADD_ATTR: ['loading', 'data-line', 'data-remote-image'],
+    // The default drops ids that match document properties, so headings such as "Links" or "Title" could
+    // not be linked. Raw HTML is off and ids come only from headings and footnotes, where that is harmless.
+    SANITIZE_DOM: false,
     // Allowed schemes, or a scheme-less relative path such as `book/intro.md` (DOMPurify's default shape).
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|data|prismquill):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
   })
@@ -164,21 +208,20 @@ export function renderMarkdown(source: string, currentFile: string): string {
 
 /** Toggles the GitHub task checkbox on a 1-based source line; returns null when the line has none. */
 export function toggleTaskAtLine(source: string, line: number): string | null {
-  const newline = source.includes('\r\n') ? '\r\n' : '\n'
-  const lines = source.split(/\r?\n/)
-  const target = lines[line - 1]
-  if (target === undefined) return null
-  const match = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\])/.exec(target)
+  let start = 0
+  for (let current = 1; current < line; current += 1) {
+    const next = source.indexOf('\n', start)
+    if (next < 0) return null
+    start = next + 1
+  }
+  const end = source.indexOf('\n', start)
+  const match = /^(\s*(?:(?:>|[-*+]|\d+[.)])\s*)*?(?:[-*+]|\d+[.)])\s+\[)([ xX])\]/.exec(source.slice(start, end < 0 ? undefined : end))
   if (!match) return null
-  lines[line - 1] = `${match[1]}${match[2] === ' ' ? 'x' : ' '}${match[3]}${target.slice(match[0].length)}`
-  return lines.join(newline)
+  const box = start + match[1].length
+  return `${source.slice(0, box)}${match[2] === ' ' ? 'x' : ' '}${source.slice(box + 1)}`
 }
 
+/** GitHub's heading anchors, so links written for GitHub work here and the other way round. */
 export function slugify(value: string) {
-  return value
-    .toLocaleLowerCase()
-    .trim()
-    .replace(/[^\p{Letter}\p{Number}\s-]/gu, '')
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-')
+  return value.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, '').replace(/ /g, '-') || 'section'
 }

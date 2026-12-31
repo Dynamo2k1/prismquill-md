@@ -670,6 +670,18 @@ kbd {
 .markdown-body .footnotes { color: var(--text-2); font-size: .88em; }
 .markdown-body .footnotes ol { padding-left: 1.4em; }
 
+::highlight(find) { background: color-mix(in srgb, var(--warning) 38%, transparent); }
+::highlight(find-active) { color: #15161b; background: var(--warning); }
+.find-bar { position: sticky; top: 10px; z-index: 5; width: max-content; margin: 10px 16px -46px auto; padding: 4px; display: flex; align-items: center; gap: 2px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-2); box-shadow: var(--shadow-md); }
+.find-bar input { width: 210px; height: 26px; padding: 0 8px; border: 0; outline: 0; background: transparent; font-size: 12.5px; }
+.find-count { min-width: 66px; padding: 0 6px; color: var(--text-2); font-size: 11.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.preview-pane:focus { outline: 0; }
+
+.image-notice { padding: 7px 14px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--border); color: var(--text-2); background: var(--surface-1); font-size: 12px; }
+.image-notice span { flex: 1; }
+.markdown-body .remote-image { padding: .1em .5em; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--text-2); font-size: .88em; }
+.markdown-body mark { padding: .05em .2em; border-radius: 3px; color: inherit; background: color-mix(in srgb, var(--warning) 34%, transparent); }
+
 /* ───────────────────────── Sidebar views & search ───────────────────────── */
 
 .sidebar-views { min-width: 0; flex: 1; display: flex; align-items: center; gap: 2px; }

@@ -1,32 +1,29 @@
+import MarkdownIt from 'markdown-it'
 import type { Heading } from '../types'
+import { parseFrontMatter } from './frontMatter'
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/
-const ATX_HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/
+// Uses the preview's parser, so both outlines agree on what a heading is. Only block structure is parsed
+// for the whole document; inline text is parsed just for the headings, which keeps long files fast.
+const blocks = new MarkdownIt()
+blocks.core.ruler.enableOnly(['normalize', 'block'])
+const inline = new MarkdownIt()
 
 function plainText(markdown: string) {
-  return markdown
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[`*_~]/g, '')
-    .trim()
+  const read = (tokens: ReturnType<typeof inline.parseInline>): string => tokens.map((token) => {
+    if (token.type === 'softbreak' || token.type === 'hardbreak') return ' '
+    return token.children?.length ? read(token.children) : token.content
+  }).join('')
+  return read(inline.parseInline(markdown, {})).trim()
 }
 
-/** Extracts ATX headings with their 1-based line numbers, skipping fenced code blocks. */
+/** Extracts headings with their 1-based line numbers. */
 export function extractHeadings(source: string, maxLevel = 4): Heading[] {
+  const tokens = blocks.parse(parseFrontMatter(source)?.body ?? source, {})
   const headings: Heading[] = []
-  let fence: string | null = null
-  source.split('\n').forEach((line, index) => {
-    const fenceMatch = FENCE.exec(line)
-    if (fenceMatch) {
-      const marker = fenceMatch[1]
-      if (!fence) fence = marker
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null
-      return
-    }
-    if (fence) return
-    const heading = ATX_HEADING.exec(line)
-    if (!heading || heading[1].length > maxLevel) return
-    headings.push({ level: heading[1].length, text: plainText(heading[2]), line: index + 1 })
+  tokens.forEach((token, index) => {
+    const level = Number(token.tag[1])
+    if (token.type !== 'heading_open' || level > maxLevel) return
+    headings.push({ level, text: plainText(tokens[index + 1].content), line: (token.map?.[0] ?? 0) + 1 })
   })
   return headings
 }

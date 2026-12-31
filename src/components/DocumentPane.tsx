@@ -1,7 +1,10 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { Check, Copy, ImageOff } from 'lucide-react'
 import type { CursorPosition, Heading, Tab, ViewMode } from '../types'
-import { renderMarkdown, toggleTaskAtLine } from '../lib/markdown'
+import { toggleTaskAtLine } from '../lib/markdown'
+import { patchPreview } from '../lib/patchPreview'
+import { useRenderedMarkdown } from '../hooks/useRenderedMarkdown'
+import { FindBar } from './FindBar'
 import { renderMermaidBlocks } from '../lib/mermaid'
 import { Editor, type EditorHandle } from './Editor'
 import { FormatBar } from './FormatBar'
@@ -10,8 +13,7 @@ export type PreviewHandle = {
   scrollToId: (id: string, smooth?: boolean) => void
   /** Scrolls so the given (fractional, 1-based) source line sits at the top of the preview. */
   scrollToLine: (line: number, smooth?: boolean) => void
-  /** The rendered article, for exporting. */
-  getHtml: () => string
+  find: () => void
 }
 
 type PreviewProps = {
@@ -25,17 +27,19 @@ type PreviewProps = {
   onCopied: (text: string) => void
   /** Scroll offsets by path; owned by the parent because the preview unmounts in edit mode. */
   positions: Map<string, number>
+  remoteImages: boolean
+  onAllowRemoteImages: (always: boolean) => void
 }
 
 type Anchor = { line: number; top: number }
 
 function headingText(element: HTMLElement) {
   const clone = element.cloneNode(true) as HTMLElement
-  clone.querySelectorAll('.heading-anchor').forEach((anchor) => anchor.remove())
+  clone.querySelectorAll('.heading-anchor, .katex-mathml, .footnote-ref').forEach((anchor) => anchor.remove())
   return clone.textContent?.trim() ?? ''
 }
 
-const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, dark, onNavigate, onHeadings, onActiveHeading, onToggleTask, onScrollLine, onCopied, positions }, ref) {
+const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, dark, onNavigate, onHeadings, onActiveHeading, onToggleTask, onScrollLine, onCopied, positions, remoteImages, onAllowRemoteImages }, ref) {
   const pane = useRef<HTMLElement>(null)
   const article = useRef<HTMLElement>(null)
   const headingElements = useRef<HTMLElement[]>([])
@@ -44,7 +48,16 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
   // even when the document is too short to bring it to the top.
   const pinnedHeading = useRef<string | null>(null)
   const [copied, setCopied] = useState(false)
-  const html = useMemo(() => renderMarkdown(tab.draft, tab.path), [tab.draft, tab.path])
+  const [findKey, setFindKey] = useState(0)
+  const html = useRenderedMarkdown(tab.draft, tab.path, remoteImages)
+  const shownPath = useRef<string | null>(null)
+
+  useLayoutEffect(() => {
+    if (!article.current) return
+    if (shownPath.current === tab.path) patchPreview(article.current, html)
+    else article.current.innerHTML = html
+    shownPath.current = tab.path
+  }, [html, tab.path])
 
   /** Source-line anchors with their offsets inside the scroller, measured lazily and dropped on layout change. */
   function lineAnchors(): Anchor[] {
@@ -131,9 +144,7 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
       const top = current.top + fraction * (end.top - current.top) - 16
       scroller.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' })
     },
-    getHtml() {
-      return article.current?.innerHTML ?? ''
-    },
+    find() { setFindKey((current) => current + 1) },
     // lineAnchors only reads refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [])
@@ -187,12 +198,22 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
       className="preview-pane"
       aria-label="Rendered Markdown preview"
       ref={pane}
+      tabIndex={-1}
       onScroll={() => { if (pane.current) positions.set(tab.path, pane.current.scrollTop); updateActive(); reportLine() }}
       onWheel={() => { pinnedHeading.current = null }}
       onPointerDown={() => { pinnedHeading.current = null }}
       onKeyDown={() => { pinnedHeading.current = null }}
     >
-      <article className="markdown-body" ref={article} onClick={handleClick} dangerouslySetInnerHTML={{ __html: html }} />
+      {findKey > 0 && <FindBar root={article} contentKey={html} focusKey={findKey} onClose={() => { setFindKey(0); pane.current?.focus() }} />}
+      {html.includes('data-remote-image="') && (
+        <div className="image-notice" role="note">
+          <ImageOff size={14} />
+          <span>Images from the internet are blocked, because loading them tells their server you opened this file.</span>
+          <button className="banner-button" onClick={() => onAllowRemoteImages(false)}>Show here</button>
+          <button className="banner-button" onClick={() => onAllowRemoteImages(true)}>Always show</button>
+        </div>
+      )}
+      <article className="markdown-body" ref={article} onClick={handleClick} />
       <button className={`copy-document ${copied ? 'copied' : ''}`} onClick={async () => {
         await navigator.clipboard.writeText(tab.draft)
         setCopied(true)
@@ -218,12 +239,16 @@ type Props = {
   onActiveHeading: (index: number) => void
   onSaveImage: (data: Uint8Array, extension: string) => Promise<string | null>
   onCopied: (text: string) => void
+  remoteImages: boolean
+  onAllowRemoteImages: (always: boolean) => void
+  /** The source line at the top of the window for each open document. */
+  topLines: Map<string, number>
 }
 
 /** How long a pane ignores its own scroll events after being scrolled by the other pane. */
 const SYNC_QUIET_MS = 120
 
-export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef, onChange, onCursor, onNavigate, onHeadings, onActiveHeading, onSaveImage, onCopied }: Props) {
+export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef, onChange, onCursor, onNavigate, onHeadings, onActiveHeading, onSaveImage, onCopied, remoteImages, onAllowRemoteImages, topLines }: Props) {
   const quietUntil = useRef({ editor: 0, preview: 0 })
   const split = mode === 'split'
   const positions = useRef(new Map<string, number>()).current
@@ -231,13 +256,31 @@ export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef
     for (const path of positions.keys()) if (!livePaths.includes(path)) positions.delete(path)
   }, [livePaths, positions])
 
+  // Switching between Edit, Split and Preview keeps the same line at the top.
+  const previousMode = useRef(mode)
+  useLayoutEffect(() => {
+    if (previousMode.current === mode) return
+    previousMode.current = mode
+    const line = topLines.get(tab.path)
+    if (!line || line <= 1) return
+    const frame = requestAnimationFrame(() => requestAnimationFrame(() => {
+      quietUntil.current = { editor: performance.now() + SYNC_QUIET_MS, preview: performance.now() + SYNC_QUIET_MS }
+      if (mode !== 'preview') editorRef.current?.showLine(line)
+      if (mode !== 'edit') previewRef.current?.scrollToLine(line)
+      topLines.set(tab.path, line)
+    }))
+    return () => cancelAnimationFrame(frame)
+  }, [editorRef, mode, previewRef, tab.path, topLines])
+
   function fromEditor(line: number) {
+    if (mode !== 'preview') topLines.set(tab.path, line)
     if (!split || performance.now() < quietUntil.current.editor) return
     quietUntil.current.preview = performance.now() + SYNC_QUIET_MS
     previewRef.current?.scrollToLine(line)
   }
 
   function fromPreview(line: number) {
+    if (mode === 'preview') topLines.set(tab.path, line)
     if (!split || performance.now() < quietUntil.current.preview) return
     quietUntil.current.editor = performance.now() + SYNC_QUIET_MS
     editorRef.current?.scrollToLine(line)
@@ -270,6 +313,8 @@ export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef
           onScrollLine={fromPreview}
           onCopied={onCopied}
           positions={positions}
+          remoteImages={remoteImages}
+          onAllowRemoteImages={onAllowRemoteImages}
           onToggleTask={(line) => {
             const next = toggleTaskAtLine(tab.draft, line)
             if (next !== null) onChange(tab.path, next)

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 contextBridge.exposeInMainWorld('prismquill', {
   platform: process.platform,
@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('prismquill', {
   reloadWindow: () => ipcRenderer.invoke('window:reload'),
   openRelative: (currentFile, href) => ipcRenderer.invoke('document:open-relative', currentFile, href),
   openExternal: (href) => ipcRenderer.invoke('shell:open-external', href),
+  openDropped: (file) => ipcRenderer.invoke('workspace:open-dropped', webUtils.getPathForFile(file)),
+  allowRemoteImages: (allowed) => ipcRenderer.invoke('images:allow-remote', allowed),
   openTour: () => ipcRenderer.invoke('tour:open'),
   exportDocument: (request) => ipcRenderer.invoke('document:export', request),
   saveAsset: (currentFile, bytes, extension) => ipcRenderer.invoke('asset:save', currentFile, bytes, extension),

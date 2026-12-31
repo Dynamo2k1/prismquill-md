@@ -15,9 +15,11 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 - Jump to any file with fuzzy **Quick Open** (`Ctrl + P`)
 - Navigate long documents from the **Outline** panel, which follows your scroll position
 - Edit in CodeMirror with Markdown highlighting, search and replace, and per-line cursor status
-- Switch between **Preview**, **Split**, and **Edit** modes
+- Switch between **Preview**, **Split**, and **Edit** modes without losing your place
+- **Find in the preview** (`Ctrl + F`), and go **back and forward** through followed links (`Alt + ←` / `Alt + →`)
+- Drop Markdown files or folders on the window to open them
 - Render tables, task lists, headings, blockquotes, images, and fenced code
-- Render **Mermaid diagrams**, **KaTeX math** (`$inline$`, `$$block$$`, and fenced `math`), GitHub **callouts** (`> [!NOTE]`, `[!TIP]`, `[!WARNING]`, …), footnotes, `:emoji:` shortcodes, and YAML front matter as a metadata card
+- Render **Mermaid diagrams**, **KaTeX math** (`$inline$`, `$$block$$`, and fenced `math`), GitHub **callouts** (`> [!NOTE]`, `[!TIP]`, `[!WARNING]`, …), footnotes, `==highlights==`, `:emoji:` shortcodes, image sizes (`![Map|300](map.png)`), and YAML front matter as a metadata card
 - Tick task checkboxes in the preview to update the Markdown source
 - Keep the editor and preview aligned line by line in **Split** mode, in both scroll directions
 - **Search the text of every file** in the library (`Ctrl + Shift + F`), with match case, whole word, and regular expressions
@@ -28,12 +30,13 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 - Turn on **autosave** from the status bar
 - Format with shortcuts or the format bar (bold, italic, links, headings, lists, tasks, code, tables); lists continue on Enter
 - Paste a URL over selected text to make a link; paste or drop an image to save it into an `assets/` folder next to the document
-- **Export** any document as a standalone HTML file or a paginated PDF, with diagrams, math, and images embedded
+- **Export** any document as a standalone HTML file or a paginated PDF with bookmarks, with diagrams, math, and images embedded
 - Run any action from the **command palette** (`Ctrl + Shift + P`); type `:` in Quick Open to go to a line
 - Write without distractions in **focus mode** (`Ctrl + Shift + Enter`), and adjust the reading text size
 - Take the built-in feature tour from the welcome screen or the command palette
 - Highlight common programming languages and copy individual code blocks
-- Follow relative links between documents inside the open folders
+- Follow relative links between documents inside the open folders, with the same heading anchors as GitHub
+- Images from the internet stay **blocked until you allow them**, so opening a file tells nobody
 - Load relative local images through a restricted app protocol
 - Detect external file changes before saving
 - Start file dialogs in the folder you used last, and remember recent files and folders
@@ -122,6 +125,8 @@ npm run dev
 | Strikethrough / inline code | `Ctrl/Cmd + Shift + X` / ``Ctrl/Cmd + ` `` |
 | Heading 1–6 | `Ctrl/Cmd + 1` … `Ctrl/Cmd + 6` |
 | Numbered / bulleted / task list | `Ctrl/Cmd + Shift + 7` / `8` / `9` |
+| Back / forward | `Alt + ←` / `Alt + →` |
+| Find in the preview | `Ctrl/Cmd + F` |
 | Find / replace in the editor | `Ctrl/Cmd + F` / `Ctrl/Cmd + H` |
 | Refresh library | `F5` |
 
@@ -171,6 +176,7 @@ Markdown can come from untrusted sources, so PrismQuill treats it as data:
 - Raw HTML is disabled and rendered output is sanitized.
 - The renderer has no Node.js access.
 - Electron context isolation, Chromium sandboxing, and web security stay enabled.
+- Documents get no network access and no system permissions; only images you allowed may load from the internet.
 - The preload bridge exposes a small, typed set of operations.
 - Document reads, writes, relative links, and local images are confined to the files and folders you opened, after canonical-path checks.
 - Only `http`, `https`, and `mailto` links may open outside the application.

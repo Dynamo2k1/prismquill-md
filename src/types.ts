@@ -136,6 +136,9 @@ export type MenuAction =
   | 'search'
   | 'command-palette'
   | 'shortcuts'
+  | 'find'
+  | 'go-back'
+  | 'go-forward'
   | 'save-and-close'
   | 'save-and-reload'
 
@@ -204,6 +207,9 @@ export type PrismQuillApi = {
   reloadWindow: () => Promise<void>
   openRelative: (currentFile: string, href: string) => Promise<MarkdownDocument>
   openExternal: (href: string) => Promise<void>
+  /** Opens a file or folder dropped on the window. */
+  openDropped: (file: File) => Promise<OpenResult>
+  allowRemoteImages: (allowed: boolean) => Promise<void>
   openTour: () => Promise<OpenResult>
   exportDocument: (request: ExportRequest) => Promise<{ path: string } | null>
   saveAsset: (currentFile: string, bytes: Uint8Array, extension: string) => Promise<string>

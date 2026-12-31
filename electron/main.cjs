@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, shell } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } = require('electron')
 const fs = require('node:fs/promises')
 const fsSync = require('node:fs')
 const os = require('node:os')
@@ -51,6 +51,28 @@ const runSearch = createSearcher({ maxFileBytes: MAX_SEARCH_FILE_BYTES, maxResul
 let draftStore = null
 let discardingDrafts = false
 let windowClosing = false
+let remoteImagesAllowed = false
+let startup = Promise.resolve()
+
+/** Registers a request handler that answers only the app's own page. */
+function handle(channel, listener) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame?.parent !== null) throw new Error('Request refused.')
+    return listener(event, ...args)
+  })
+}
+
+/** Documents are untrusted: they get no permissions and no network, except images the user allowed. */
+function restrictSession() {
+  const allowed = new Set(['clipboard-sanitized-write'])
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, respond) => respond(allowed.has(permission)))
+  session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed.has(permission))
+  const developmentHost = process.env.VITE_DEV_SERVER_URL ? new URL(process.env.VITE_DEV_SERVER_URL).host : null
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (details, respond) => {
+    const image = details.resourceType === 'image' && details.url.startsWith('https:')
+    respond({ cancel: !(remoteImagesAllowed && image) && new URL(details.url).host !== developmentHost })
+  })
+}
 
 function drafts() {
   draftStore ??= createDraftStore(path.join(app.getPath('userData'), 'drafts'))
@@ -548,8 +570,17 @@ async function resolveRelativeDocument(currentFile, href) {
     throw new Error('The document link has invalid percent encoding.')
   }
   if (!relative) return readDocument(current)
-  const candidate = path.resolve(path.dirname(current), relative)
-  return readDocument(candidate)
+  // `/guide/intro.md` means "from the top of the library folder", as on documentation sites.
+  const root = rootContaining(current)
+  const base = relative.startsWith('/') && root?.kind === 'directory' ? path.join(root.rootPath, relative) : path.resolve(path.dirname(current), relative)
+  const candidates = [base, `${base}.md`, `${base}.markdown`, path.join(base, 'README.md'), path.join(base, 'index.md')]
+  for (const candidate of candidates) {
+    const stat = await fs.stat(candidate).catch(() => null)
+    if (stat?.isFile() && isMarkdown(candidate)) return readDocument(candidate)
+  }
+  const target = await fs.stat(base).catch(() => null)
+  if (target?.isFile()) throw new Error(`${path.basename(base)} is not a Markdown document.`)
+  throw new Error(target ? `The folder “${relative}” has no README.` : `“${relative}” was not found.`)
 }
 
 /** Reads an image referenced from a document, enforcing the same root and type checks as the preview. */
@@ -728,6 +759,11 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 }
 
+/** A PDF is read far from the library, where links to neighbouring files lead nowhere. */
+function dropRelativeLinks(html) {
+  return html.replace(/ href="(?!https?:|mailto:|#)[^"]*"/gi, '')
+}
+
 async function buildExportPage(request, canonical) {
   const css = await inlineFontUrls(typeof request.css === 'string' ? request.css : '')
   const body = await inlineImages(request.html)
@@ -741,11 +777,12 @@ async function buildExportPage(request, canonical) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'; font-src data:">
 <title>${escapeHtml(title)}</title>
 <style>${css}
+html, body { background: #fff !important; }
 html, body { width: auto; height: auto; overflow: visible; min-width: 0; background: var(--preview-bg, #fff); }
 body { margin: 0; }
 .markdown-body { margin: 0 auto; }
 .heading-anchor, .copy-code { display: none !important; }
-@media print { .markdown-body { padding: 0 3px !important; max-width: none !important; } .preview-pane, .markdown-body { overflow: visible !important; } .code-frame, pre, table, .callout, .mermaid-block, img { break-inside: avoid; } }
+@media print { .markdown-body { padding: 0 3px !important; max-width: none !important; } .preview-pane, .markdown-body { overflow: visible !important; } tr, img, .mermaid-block, .katex-display { break-inside: avoid; } h1, h2, h3, h4, h5, h6, .code-toolbar, .callout-title { break-after: avoid; } .code-frame { overflow: visible; } pre { white-space: pre-wrap; overflow-wrap: anywhere; } thead { display: table-header-group; } .markdown-body table { display: table; width: 100%; } }
 </style>
 </head>
 <body>
@@ -766,7 +803,7 @@ async function exportDocument(request) {
     filters: format === 'pdf' ? [{ name: 'PDF', extensions: ['pdf'] }] : [{ name: 'HTML', extensions: ['html', 'htm'] }],
   })
   if (result.canceled || !result.filePath) return null
-  const page = await buildExportPage(request, canonical)
+  const page = await buildExportPage(format === 'pdf' ? { ...request, html: dropRelativeLinks(request.html) } : request, canonical)
   if (format === 'html') {
     await fs.writeFile(result.filePath, page, 'utf8')
     return { path: result.filePath }
@@ -783,6 +820,9 @@ async function exportDocument(request) {
     await printer.loadURL(pathToFileURL(htmlPath).toString())
     const pdf = await printer.webContents.printToPDF({
       printBackground: true,
+      // Bookmarks for the headings need the tagged structure.
+      generateTaggedPDF: true,
+      generateDocumentOutline: true,
       pageSize: 'A4',
       margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 },
       displayHeaderFooter: true,
@@ -853,6 +893,7 @@ function installMenu() {
       submenu: [
         { role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
         { type: 'separator' },
+        item('Find…', null, 'find'),
         item('Find in Library…', 'CmdOrCtrl+Shift+F', 'search'),
         item('Command Palette…', 'CmdOrCtrl+Shift+P', 'command-palette'),
       ],
@@ -865,6 +906,9 @@ function installMenu() {
         item('Toggle Edit / Preview', 'CmdOrCtrl+E', 'toggle-edit'),
         item('Focus Mode', 'CmdOrCtrl+Shift+Enter', 'toggle-focus'),
         item('Keyboard Shortcuts', 'CmdOrCtrl+/', 'shortcuts'),
+        { type: 'separator' },
+        item('Back', null, 'go-back'),
+        item('Forward', null, 'go-forward'),
         { type: 'separator' },
         item('Next Tab', 'Ctrl+Tab', 'next-tab'),
         item('Previous Tab', 'Ctrl+Shift+Tab', 'prev-tab'),
@@ -928,7 +972,8 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null })
 }
 
-ipcMain.handle('library:initial', async () => {
+handle('library:initial', async () => {
+  await startup
   const opened = initialOpen
   initialOpen = null
   const saved = await drafts().list()
@@ -937,23 +982,23 @@ ipcMain.handle('library:initial', async () => {
   discardingDrafts = false
   return { library: serializeLibrary(), session: sessionSnapshot(), opened, drafts: recovered }
 })
-ipcMain.handle('draft:save', (_event, draft) => {
+handle('draft:save', (_event, draft) => {
   if (!draft || typeof draft.path !== 'string' || typeof draft.draft !== 'string') throw new Error('Invalid draft.')
   if (discardingDrafts || !rootContaining(draft.path)) return undefined
   const { path: documentPath, draft: text, mtimeMs, encoding, eol } = draft
   return drafts().save({ path: documentPath, draft: text, mtimeMs, encoding, eol })
 })
-ipcMain.handle('draft:remove', (_event, documentPath) => {
+handle('draft:remove', (_event, documentPath) => {
   if (typeof documentPath !== 'string') throw new Error('Invalid draft.')
   return drafts().remove(documentPath)
 })
-ipcMain.handle('window:close', () => { mainWindow?.close() })
-ipcMain.handle('window:reload', () => { mainWindow?.webContents.reload() })
-ipcMain.handle('library:refresh', () => refreshLibrary())
-ipcMain.handle('library:close-root', (_event, rootPath) => closeRoot(rootPath))
-ipcMain.handle('library:close-files', () => closeUnusedFiles())
-ipcMain.handle('session:update', (_event, state) => updateSession(state))
-ipcMain.handle('workspace:choose-file', async () => {
+handle('window:close', () => { mainWindow?.close() })
+handle('window:reload', () => { mainWindow?.webContents.reload() })
+handle('library:refresh', () => refreshLibrary())
+handle('library:close-root', (_event, rootPath) => closeRoot(rootPath))
+handle('library:close-files', () => closeUnusedFiles())
+handle('session:update', (_event, state) => updateSession(state))
+handle('workspace:choose-file', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Open Markdown document',
     defaultPath: await dialogStartDir(),
@@ -962,7 +1007,7 @@ ipcMain.handle('workspace:choose-file', async () => {
   })
   return result.canceled ? null : openRoot(result.filePaths[0])
 })
-ipcMain.handle('workspace:choose-folder', async () => {
+handle('workspace:choose-folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Open Markdown folder',
     defaultPath: await dialogStartDir(),
@@ -970,41 +1015,47 @@ ipcMain.handle('workspace:choose-folder', async () => {
   })
   return result.canceled ? null : openRoot(result.filePaths[0])
 })
-ipcMain.handle('workspace:accept-open', async (_event, targetPath) => {
+handle('workspace:accept-open', async (_event, targetPath) => {
   if (typeof targetPath !== 'string') throw new Error('Invalid open request.')
   const target = path.resolve(targetPath)
   if (!pendingExternalOpens.delete(target)) throw new Error('That open request has expired.')
+  await startup
   return openRoot(target)
 })
-ipcMain.handle('workspace:reject-open', (_event, targetPath) => {
+handle('workspace:reject-open', (_event, targetPath) => {
   if (typeof targetPath === 'string') pendingExternalOpens.delete(path.resolve(targetPath))
 })
-ipcMain.handle('recent:list', () => readRecent())
-ipcMain.handle('recent:clear', async () => { await writeRecent([]); return [] })
-ipcMain.handle('recent:open', async (_event, targetPath) => {
+handle('workspace:open-dropped', (_event, targetPath) => {
+  if (typeof targetPath !== 'string' || !targetPath) throw new Error('That item is not a file on this computer.')
+  return openRoot(targetPath)
+})
+handle('images:allow-remote', (_event, allowed) => { remoteImagesAllowed = allowed === true })
+handle('recent:list', () => readRecent())
+handle('recent:clear', async () => { await writeRecent([]); return [] })
+handle('recent:open', async (_event, targetPath) => {
   if (typeof targetPath !== 'string') throw new Error('Invalid recent item.')
   const recent = await readRecent()
   if (!recent.some((item) => item.path === targetPath)) throw new Error('That path is not in the recent list.')
   return openRoot(targetPath)
 })
-ipcMain.handle('document:read', (_event, filePath) => readDocument(filePath))
-ipcMain.handle('document:save', (_event, request) => handleSave(request))
-ipcMain.handle('tour:open', async () => {
+handle('document:read', (_event, filePath) => readDocument(filePath))
+handle('document:save', (_event, request) => handleSave(request))
+handle('tour:open', async () => {
   const directory = path.join(app.getPath('userData'), 'tour')
   const target = path.join(directory, 'Welcome to PrismQuill.md')
   await fs.mkdir(directory, { recursive: true })
   if (!fsSync.existsSync(target)) await fs.writeFile(target, await fs.readFile(path.join(__dirname, 'tour.md'), 'utf8'), 'utf8')
   return openRoot(target)
 })
-ipcMain.handle('document:export', (_event, request) => exportDocument(request))
-ipcMain.handle('asset:save', (_event, currentFile, bytes, extension) => saveAsset(currentFile, bytes, extension))
-ipcMain.handle('library:search', (_event, request) => searchLibrary(request))
-ipcMain.handle('file:create', (_event, parentPath, name) => createEntry(parentPath, name, 'file'))
-ipcMain.handle('folder:create', (_event, parentPath, name) => createEntry(parentPath, name, 'directory'))
-ipcMain.handle('file:rename', (_event, targetPath, name) => renameEntry(targetPath, name))
-ipcMain.handle('file:delete', (_event, targetPath) => deleteEntry(targetPath))
-ipcMain.handle('file:reveal', async (_event, targetPath) => { shell.showItemInFolder(await assertAllowed(targetPath)) })
-ipcMain.handle('document:stat', async (_event, filePath) => {
+handle('document:export', (_event, request) => exportDocument(request))
+handle('asset:save', (_event, currentFile, bytes, extension) => saveAsset(currentFile, bytes, extension))
+handle('library:search', (_event, request) => searchLibrary(request))
+handle('file:create', (_event, parentPath, name) => createEntry(parentPath, name, 'file'))
+handle('folder:create', (_event, parentPath, name) => createEntry(parentPath, name, 'directory'))
+handle('file:rename', (_event, targetPath, name) => renameEntry(targetPath, name))
+handle('file:delete', (_event, targetPath) => deleteEntry(targetPath))
+handle('file:reveal', async (_event, targetPath) => { shell.showItemInFolder(await assertAllowed(targetPath)) })
+handle('document:stat', async (_event, filePath) => {
   try {
     const stat = await fs.stat(await assertAllowed(filePath))
     return { exists: true, mtimeMs: stat.mtimeMs }
@@ -1012,8 +1063,8 @@ ipcMain.handle('document:stat', async (_event, filePath) => {
     return { exists: false, mtimeMs: 0 }
   }
 })
-ipcMain.handle('document:open-relative', (_event, currentFile, href) => resolveRelativeDocument(currentFile, href))
-ipcMain.handle('shell:open-external', async (_event, href) => {
+handle('document:open-relative', (_event, currentFile, href) => resolveRelativeDocument(currentFile, href))
+handle('shell:open-external', async (_event, href) => {
   const url = new URL(href)
   if (!['https:', 'http:', 'mailto:'].includes(url.protocol)) throw new Error('Unsupported external link protocol.')
   await shell.openExternal(url.toString())
@@ -1036,13 +1087,16 @@ else {
   app.whenReady().then(async () => {
     protocol.handle('prismquill', handleAssetRequest)
     installMenu()
-    await restoreSession()
+    restrictSession()
     const [first, ...others] = findCliTargets(process.argv)
     pendingOpenPath = pendingOpenPath || first
     for (const target of others) pendingExternalOpens.add(target)
-    if (pendingOpenPath) {
+    // The window opens at once and shows its placeholder while large folders are read.
+    startup = (async () => {
+      await restoreSession()
+      if (!pendingOpenPath) return
       try { initialOpen = await openRoot(pendingOpenPath) } catch (error) { dialog.showErrorBox('Could not open path', error.message) }
-    }
+    })()
     createWindow()
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
   })

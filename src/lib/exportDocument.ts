@@ -24,13 +24,13 @@ export function collectCss(): string {
 }
 
 /** Renders a document for export in a detached, light-themed container, including Mermaid diagrams. */
-export async function renderForExport(source: string, path: string): Promise<string> {
+export async function renderForExport(source: string, path: string, remoteImages: boolean): Promise<string> {
   const host = document.createElement('div')
   host.setAttribute('aria-hidden', 'true')
   host.style.cssText = 'position:fixed;left:-20000px;top:0;width:900px;visibility:hidden;pointer-events:none'
   const article = document.createElement('article')
   article.className = 'markdown-body'
-  article.innerHTML = renderMarkdown(source, path)
+  article.innerHTML = renderMarkdown(source, path, { remoteImages })
   host.append(article)
   document.body.append(host)
   try {

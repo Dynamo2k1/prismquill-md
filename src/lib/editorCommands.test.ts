@@ -22,6 +22,18 @@ describe('editor format commands', () => {
     expect(state.doc.toString()).toBe('***word***')
   })
 
+  it('keeps markers next to the text they wrap', () => {
+    expect(apply('hello world', 0, 6, (state) => formatSpec(state, 'bold')).doc.toString()).toBe('**hello** world')
+    const lines = apply('- one\n\ntwo ', 0, 11, (state) => formatSpec(state, 'bold'))
+    expect(lines.doc.toString()).toBe('- **one**\n\n**two** ')
+    expect(lines.update(formatSpec(lines, 'bold')).state.doc.toString()).toBe('- one\n\ntwo ')
+  })
+
+  it('uses a longer fence around backticks', () => {
+    expect(apply('a`b', 0, 3, (state) => formatSpec(state, 'code')).doc.toString()).toBe('`` a`b ``')
+    expect(apply('```\nx\n```', 0, 9, (state) => formatSpec(state, 'code-block')).doc.toString()).toBe('````\n```\nx\n```\n````')
+  })
+
   it('sets and clears heading prefixes', () => {
     const heading = apply('Title', 0, 0, (state) => formatSpec(state, 'heading-2'))
     expect(heading.doc.toString()).toBe('## Title')

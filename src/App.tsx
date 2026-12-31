@@ -61,6 +61,8 @@ function isWithinPath(base: string, candidate: string) {
   return candidate === base || candidate.startsWith(`${base}/`) || candidate.startsWith(`${base}\\`)
 }
 
+type Place = { path: string; line: number }
+
 type DialogState = {
   title: string
   label: string
@@ -108,6 +110,10 @@ export default function App() {
   const editorRef = useRef<EditorHandle>(null)
   const previewRef = useRef<PreviewHandle>(null)
   const pendingJump = useRef<{ path: string; line: number } | null>(null)
+  const topLines = useRef(new Map<string, number>()).current
+  const places = useRef<{ back: Place[]; forward: Place[] }>({ back: [], forward: [] })
+  const [remoteImages, setRemoteImages] = useState(() => storedBoolean('prismquill.remoteImages', false))
+  const [remoteImagePaths, setRemoteImagePaths] = useState<ReadonlySet<string>>(new Set())
 
   const anyDirty = tabs.tabs.some(isDirty)
   const activeRoot = activeTab ? findRootFor(library.roots, activeTab.path) : null
@@ -145,7 +151,7 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([window.prismquill.getInitialState(), window.prismquill.getRecent()])
+    Promise.all([window.prismquill.getInitialState(), window.prismquill.getRecent(), window.prismquill.allowRemoteImages(remoteImages)])
       .then(async ([initial, recent]) => {
         if (cancelled) return
         lib.setLibrary(initial.library)
@@ -208,9 +214,55 @@ export default function App() {
     await closeLibraryRoot(root.rootPath)
   }, [closeLibraryRoot, closeTabs])
 
+  /** Remembers where the reader was before a jump, for Back. */
+  const rememberPlace = useCallback(() => {
+    if (!activeTab) return
+    const place = { path: activeTab.path, line: topLines.get(activeTab.path) ?? 1 }
+    places.current = { back: [...places.current.back, place].slice(-100), forward: [] }
+  }, [activeTab, topLines])
+
+  const allowRemoteImages = useCallback(async (always: boolean) => {
+    if (!activeTab) return
+    await window.prismquill.allowRemoteImages(true)
+    if (always) {
+      setRemoteImages(true)
+      store('prismquill.remoteImages', 'true')
+    } else setRemoteImagePaths((current) => new Set([...current, activeTab.path]))
+  }, [activeTab])
+
+  // Files and folders dropped anywhere on the window open; images keep going to the editor.
+  useEffect(() => {
+    const isDocument = (file: File) => /\.(?:md|markdown)$/i.test(file.name) || (file.type === '' && !/\.[^.]+$/.test(file.name))
+    const onDragOver = (event: DragEvent) => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() }
+    const onDrop = (event: DragEvent) => {
+      const dropped = Array.from(event.dataTransfer?.files ?? [])
+      const documents = dropped.filter(isDocument)
+      if (dropped.length === 0) return
+      if (documents.length === 0) { if (!(event.target instanceof Element && event.target.closest('.cm-editor'))) event.preventDefault(); return }
+      event.preventDefault()
+      event.stopPropagation()
+      void (async () => {
+        for (const file of documents) {
+          try {
+            const result = await window.prismquill.openDropped(file)
+            setLibrary(result.library)
+            await showOpened(result)
+          } catch (error) { notify('error', errorMessage(error, `Could not open ${file.name}.`)) }
+        }
+      })()
+    }
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('drop', onDrop, true)
+    return () => {
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('drop', onDrop, true)
+    }
+  }, [notify, setLibrary, showOpened])
+
   const navigate = useCallback(async (href: string) => {
     if (!activeTab || !href) return
     if (href.startsWith('#')) {
+      rememberPlace()
       previewRef.current?.scrollToId(decodeHash(href))
       return
     }
@@ -219,13 +271,14 @@ export default function App() {
       return
     }
     try {
+      rememberPlace()
       insertDocument(await window.prismquill.openRelative(activeTab.path, href), true)
       const hash = href.includes('#') ? href.slice(href.indexOf('#')) : ''
       if (hash) window.setTimeout(() => previewRef.current?.scrollToId(decodeHash(hash), false), 60)
     } catch (error) {
       notify('error', errorMessage(error, 'Could not open linked document.'))
     }
-  }, [activeTab, insertDocument, notify])
+  }, [activeTab, insertDocument, notify, rememberPlace])
 
   const setMode = useCallback((next: ViewMode) => {
     setModeState(next)
@@ -262,7 +315,7 @@ export default function App() {
   /* ───────────── Jumping to a line (search results, go to line) ───────────── */
 
   const jumpToLine = useCallback((line: number) => {
-    if (mode === 'preview') previewRef.current?.scrollToLine(line, true)
+    if (mode === 'preview') previewRef.current?.scrollToLine(line)
     else editorRef.current?.goToLine(line)
     if (mode === 'split') previewRef.current?.scrollToLine(line)
   }, [mode])
@@ -275,14 +328,25 @@ export default function App() {
     requestAnimationFrame(() => requestAnimationFrame(() => jumpToLine(jump.line)))
   }, [activeTab?.path, jumpToLine])
 
+  /** Moves through the places visited by following links and search results. */
+  const travel = useCallback(async (direction: 'back' | 'forward') => {
+    const target = places.current[direction].pop()
+    if (!target) return
+    if (activeTab) places.current[direction === 'back' ? 'forward' : 'back'].push({ path: activeTab.path, line: topLines.get(activeTab.path) ?? 1 })
+    if (activeTab?.path === target.path) { jumpToLine(target.line); return }
+    pendingJump.current = target
+    await openPath(target.path, { preview: true })
+  }, [activeTab, jumpToLine, openPath, topLines])
+
   const openSearchResult = useCallback(async (result: SearchResult) => {
+    rememberPlace()
     if (activeTab?.path === result.path) {
       jumpToLine(result.line)
       return
     }
     pendingJump.current = { path: result.path, line: result.line }
     await openPath(result.path, { preview: true })
-  }, [activeTab?.path, jumpToLine, openPath])
+  }, [activeTab?.path, jumpToLine, openPath, rememberPlace])
 
   /* ───────────── File management ───────────── */
 
@@ -405,7 +469,7 @@ export default function App() {
     if (!activeTab || exporting) return
     setExporting(true)
     try {
-      const html = await renderForExport(activeTab.draft, activeTab.path)
+      const html = await renderForExport(activeTab.draft, activeTab.path, remoteImages || remoteImagePaths.has(activeTab.path))
       const result = await window.prismquill.exportDocument({ path: activeTab.path, html, css: collectCss(), format })
       if (result) notify('success', `Exported ${result.path.split(/[\\/]/).pop()}`)
     } catch (error) {
@@ -413,7 +477,7 @@ export default function App() {
     } finally {
       setExporting(false)
     }
-  }, [activeTab, exporting, notify])
+  }, [activeTab, exporting, notify, remoteImagePaths, remoteImages])
 
   /* ───────────── Outline ───────────── */
 
@@ -455,6 +519,9 @@ export default function App() {
     'export-pdf': () => void exportAs('pdf'),
     search: () => { if (library.roots.length > 0) showSearch() },
     shortcuts: () => setShortcutsOpen(true),
+    find: () => { if (mode !== 'edit') previewRef.current?.find() },
+    'go-back': () => void travel('back'),
+    'go-forward': () => void travel('forward'),
     'save-and-close': () => void tabs.saveAll().then((clean) => { if (clean) void window.prismquill.closeWindow() }),
     'save-and-reload': () => void tabs.saveAll().then((clean) => { if (clean) void window.prismquill.reloadWindow() }),
   }
@@ -512,6 +579,9 @@ export default function App() {
       { id: 'quick-open', group: 'Go', label: 'Go to file…', shortcut: 'Ctrl+P', run: () => setPalette('') },
       hasDocument && { id: 'go-line', group: 'Go', label: 'Go to line…', run: () => setPalette(':') },
       { id: 'search', group: 'Go', label: 'Search in all files', shortcut: 'Ctrl+Shift+F', run: run('search') },
+      hasDocument && { id: 'find', group: 'Go', label: 'Find in this document', shortcut: 'Ctrl+F', run: run('find') },
+      { id: 'go-back', group: 'Go', label: 'Go back', shortcut: 'Alt+Left', run: run('go-back') },
+      { id: 'go-forward', group: 'Go', label: 'Go forward', shortcut: 'Alt+Right', run: run('go-forward') },
       { id: 'new-file', group: 'File', label: 'New Markdown file…', shortcut: 'Ctrl+N', run: run('new-file') },
       { id: 'new-folder', group: 'File', label: 'New folder…', run: () => newEntry('folder') },
       { id: 'open-file', group: 'File', label: 'Open Markdown file…', shortcut: 'Ctrl+O', run: run('open-file') },
@@ -636,6 +706,9 @@ export default function App() {
                     onActiveHeading={setPreviewActive}
                     onSaveImage={saveImage}
                     onCopied={(text) => notify('success', text)}
+                    remoteImages={remoteImages || remoteImagePaths.has(activeTab.path)}
+                    onAllowRemoteImages={(always) => void allowRemoteImages(always)}
+                    topLines={topLines}
                   />
                   </ErrorBoundary>
                   {showOutline && <OutlinePanel headings={headings} activeIndex={activeHeading} onSelect={selectHeading} />}
@@ -722,10 +795,13 @@ const SHORTCUTS: Array<[string, MenuAction]> = [
   ['ctrl+shift+/', 'shortcuts'],
   ['ctrl+alt+\\', 'toggle-sidebar'],
   ['f5', 'refresh'],
+  ['ctrl+f', 'find'],
+  ['alt+arrowleft', 'go-back'],
+  ['alt+arrowright', 'go-forward'],
 ]
 
 /** Inside the editor these keys format text instead of running the app-wide action. */
-const EDITOR_OWNED = new Set(['ctrl+b'])
+const EDITOR_OWNED = new Set(['ctrl+b', 'ctrl+f', 'alt+arrowleft', 'alt+arrowright'])
 
 function shortcutFor(event: KeyboardEvent): MenuAction | null {
   // On non-Latin layouts (Cyrillic, Greek, Arabic…) use the letter printed on the physical key.
@@ -755,7 +831,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: 'Tabs & view',
     items: [
       ['Close tab', 'Ctrl+W'], ['Reopen closed tab', 'Ctrl+Shift+T'], ['Next / previous tab', 'Ctrl+Tab Ctrl+Shift+Tab'],
-      ['Edit ↔ preview', 'Ctrl+E'], ['Focus mode', 'Ctrl+Shift+Enter'], ['Toggle sidebar', 'Ctrl+\\'],
+      ['Edit ↔ preview', 'Ctrl+E'], ['Back / forward', 'Alt+← Alt+→'], ['Focus mode', 'Ctrl+Shift+Enter'], ['Toggle sidebar', 'Ctrl+\\'],
       ['Toggle outline', 'Ctrl+Shift+L'], ['This sheet', 'Ctrl+/'],
     ],
   },
@@ -764,7 +840,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       ['Bold / italic', 'Ctrl+B Ctrl+I'], ['Link', 'Ctrl+K'], ['Strikethrough', 'Ctrl+Shift+X'], ['Inline code', 'Ctrl+`'],
       ['Heading 1–6', 'Ctrl+1 Ctrl+6'], ['Numbered / bulleted list', 'Ctrl+Shift+7 Ctrl+Shift+8'], ['Task list', 'Ctrl+Shift+9'],
-      ['Find / replace', 'Ctrl+F'],
+      ['Find / replace', 'Ctrl+F'], ['Select next match', 'Ctrl+D'],
     ],
   },
   {

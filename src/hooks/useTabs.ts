@@ -324,9 +324,9 @@ export function useTabs(notify: Notify) {
         })
       }
     }
-    setTabs(restored)
-    const active = restored.find((tab) => tab.path === session.activePath) ?? restored[0]
-    setActivePath(active?.path ?? null)
+    // A file opened from outside while this ran keeps its tab and stays in front.
+    setTabs((current) => [...restored, ...current.filter((tab) => !restored.some((other) => other.path === tab.path))])
+    if (!activeRef.current) setActivePath((restored.find((tab) => tab.path === session.activePath) ?? restored[0])?.path ?? null)
     setReady(true)
     if (recovered > 0) notify('success', `Recovered unsaved edits in ${recovered} document${recovered === 1 ? '' : 's'}`)
   }, [forgetDraft, notify, setActivePath, setTabs])

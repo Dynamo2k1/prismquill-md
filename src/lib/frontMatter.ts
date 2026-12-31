@@ -9,13 +9,20 @@ export type FrontMatter = {
 
 const FENCE = /^---[ \t]*$/
 
+/** Tells metadata from a document that merely starts with a horizontal rule, whose text must stay visible. */
+function looksLikeYaml(lines: string[]) {
+  if (lines.length === 0) return true
+  if (!lines[0].trim()) return false
+  return lines.every((line) => /^(?:\s|#|-\s|-$|$|["']?[\p{L}\p{N}_][^:#]*["']?\s*:(?:\s|$))/u.test(line)) && lines.some((line) => /^[^\s#-][^:]*:(?:\s|$)/.test(line))
+}
+
 /** Splits a leading YAML front matter block off a Markdown document. */
 export function parseFrontMatter(source: string): FrontMatter | null {
   const newline = source.includes('\r\n') ? '\r\n' : '\n'
   const lines = source.split(/\r?\n/)
   if (lines.length < 2 || !FENCE.test(lines[0])) return null
   const end = lines.findIndex((line, index) => index > 0 && (FENCE.test(line) || /^\.\.\.[ \t]*$/.test(line)))
-  if (end < 0) return null
+  if (end < 0 || !looksLikeYaml(lines.slice(1, end))) return null
 
   const entries: Array<[string, string]> = []
   for (const line of lines.slice(1, end)) {

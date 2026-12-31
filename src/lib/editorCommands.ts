@@ -23,9 +23,53 @@ export type FormatCommand =
 
 const WRAPPERS: Partial<Record<FormatCommand, string>> = { bold: '**', italic: '*', strike: '~~', code: '`' }
 
+function longestRun(text: string) {
+  return Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length))
+}
+
+/** Markers must touch the text they wrap, so spaces at the ends of the selection stay outside. */
+function trimmed(state: EditorState, range: SelectionRange) {
+  const text = state.sliceDoc(range.from, range.to)
+  if (!text.trim()) return range
+  return EditorSelection.range(range.from + text.length - text.trimStart().length, range.to - (text.length - text.trimEnd().length))
+}
+
+/** Emphasis cannot cross paragraphs or list items, so every line gets its own markers. */
+function wrapLines(state: EditorState, range: SelectionRange, marker: string) {
+  const parts: Array<{ from: number; to: number; text: string }> = []
+  for (let position = range.from; position <= range.to;) {
+    const line = state.doc.lineAt(position)
+    const start = Math.max(line.from + LINE_PREFIX.exec(line.text)![0].length, range.from)
+    const end = Math.min(line.to, range.to)
+    if (start < end) {
+      const part = trimmed(state, EditorSelection.range(start, end))
+      const text = state.sliceDoc(part.from, part.to)
+      if (text.trim()) parts.push({ from: part.from, to: part.to, text })
+    }
+    position = line.to + 1
+  }
+  const size = marker.length
+  const wrapped = parts.every(({ text }) => text.length > size * 2 && text.startsWith(marker) && text.endsWith(marker))
+  const changes = state.changes(parts.flatMap(({ from, to }): Array<{ from: number; to?: number; insert?: string }> => wrapped
+    ? [{ from, to: from + size }, { from: to - size, to }]
+    : [{ from, insert: marker }, { from: to, insert: marker }]))
+  return { changes, range: EditorSelection.range(changes.mapPos(range.from, -1), changes.mapPos(range.to, 1)) }
+}
+
 /** Wraps each selection in a marker, or removes the marker when the selection is already wrapped. */
 export function toggleWrap(state: EditorState, marker: string): TransactionSpec {
-  return state.changeByRange((range) => {
+  return state.changeByRange((selected) => {
+    const range = trimmed(state, selected)
+    if (!range.empty && state.doc.lineAt(range.from).number !== state.doc.lineAt(range.to).number) return wrapLines(state, range, marker)
+    const text = state.sliceDoc(range.from, range.to)
+    // Code that contains backticks needs a longer fence.
+    if (marker === '`' && text.includes('`') && !(text.startsWith('`') && text.endsWith('`'))) {
+      const fence = '`'.repeat(longestRun(text) + 1)
+      return {
+        changes: [{ from: range.from, insert: `${fence} ` }, { from: range.to, insert: ` ${fence}` }],
+        range: EditorSelection.range(range.from + fence.length + 1, range.to + fence.length + 1),
+      }
+    }
     const size = marker.length
     const before = state.sliceDoc(range.from - size, range.from)
     const after = state.sliceDoc(range.to, range.to + size)
@@ -115,6 +159,15 @@ export function toggleLinePrefix(state: EditorState, kind: 'heading' | 'quote' |
   return { changes }
 }
 
+/** Puts text in a code block on lines of its own, with a fence longer than any inside it. */
+function fenced(state: EditorState, text: string) {
+  const { from, to } = state.selection.main
+  const fence = '`'.repeat(Math.max(3, longestRun(text) + 1))
+  const before = from > state.doc.lineAt(from).from ? '\n' : ''
+  const after = to < state.doc.lineAt(to).to ? '\n' : ''
+  return `${before}${fence}\n${text.replace(/\n$/, '')}\n${fence}${text.endsWith('\n') ? '\n' : ''}${after}`
+}
+
 function insertBlock(state: EditorState, block: string, cursorOffset: number): TransactionSpec {
   const range = state.selection.main
   const line = state.doc.lineAt(range.from)
@@ -139,7 +192,7 @@ export function formatSpec(state: EditorState, command: FormatCommand): Transact
   if (command === 'code-block') {
     const selected = state.sliceDoc(state.selection.main.from, state.selection.main.to)
     if (selected) {
-      return { changes: { from: state.selection.main.from, to: state.selection.main.to, insert: `\`\`\`\n${selected}\n\`\`\`` } }
+      return { changes: { from: state.selection.main.from, to: state.selection.main.to, insert: fenced(state, selected) } }
     }
     return insertBlock(state, '```\n\n```\n', 4)
   }

@@ -53,14 +53,18 @@ export async function renderMermaidBlocks(root: HTMLElement, dark: boolean, canc
     const source = block.querySelector('.mermaid-src')
     const code = source?.textContent ?? block.dataset.code ?? ''
     if (!code.trim()) continue
+    const version = `${dark ? 'dark' : 'light'}\n${code}`
+    if (block.dataset.rendered === version) continue
     block.dataset.code = code
     try {
       const svg = await renderDiagram(code, dark)
       if (cancelled()) return
       block.innerHTML = svg
+      block.dataset.rendered = version
       block.classList.remove('mermaid-error')
     } catch (error) {
       if (cancelled()) return
+      block.dataset.rendered = version
       block.classList.add('mermaid-error')
       const message = document.createElement('div')
       message.className = 'mermaid-error-message'

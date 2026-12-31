@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
+import { highlightSelectionMatches, search, openSearchPanel, searchKeymap } from '@codemirror/search'
 import { Annotation, EditorSelection, EditorState, type Extension } from '@codemirror/state'
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
@@ -13,6 +13,8 @@ import { linkPaste, runFormat, type FormatCommand } from '../lib/editorCommands'
 export type EditorHandle = {
   goToLine: (line: number) => void
   /** Scrolls so the given (fractional, 1-based) source line sits at the top, without moving the cursor. */
+  /** Like scrollToLine, but also exact where lines have not been measured yet. */
+  showLine: (line: number) => void
   scrollToLine: (line: number) => void
   format: (command: FormatCommand) => void
   focus: () => void
@@ -197,6 +199,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
         { key: 'Mod-Shift-8', run: (editor) => runFormat(editor, 'bullet-list') },
         { key: 'Mod-Shift-9', run: (editor) => runFormat(editor, 'task-list') },
         ...[1, 2, 3, 4, 5, 6].map((level) => ({ key: `Mod-${level}`, run: (editor: EditorView) => runFormat(editor, `heading-${level}` as FormatCommand) })),
+        { key: 'Mod-h', run: openSearchPanel },
         ...markdownKeymap,
         { key: 'Tab', run: insertSpaces },
         { key: 'Shift-Tab', run: indentLess },
@@ -281,6 +284,12 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
       const scroller = editor.scrollDOM
       const offset = editor.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop
       scroller.scrollTop = offset + block.top + (line - whole) * block.height
+    },
+    showLine(line: number) {
+      const editor = view.current
+      if (!editor) return
+      const target = editor.state.doc.line(Math.min(Math.max(Math.floor(line), 1), editor.state.doc.lines))
+      editor.dispatch({ effects: EditorView.scrollIntoView(target.from, { y: 'start', yMargin: 0 }) })
     },
     format(command: FormatCommand) {
       if (view.current) runFormat(view.current, command)

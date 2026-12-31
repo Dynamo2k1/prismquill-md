@@ -22,6 +22,15 @@ describe('extractHeadings', () => {
     ])
   })
 
+  it('matches the preview for front matter, underlined headings, fences and identifiers', () => {
+    const text = ['---', '# comment', 'title: x', '---', 'Top', '===', '```md', '```js', '# code', '```', '## my_var_name', '> ## Quoted'].join('\n')
+    expect(extractHeadings(text)).toEqual([
+      { level: 1, text: 'Top', line: 5 },
+      { level: 2, text: 'my_var_name', line: 11 },
+      { level: 2, text: 'Quoted', line: 12 },
+    ])
+  })
+
   it('finds the heading that owns a line', () => {
     const headings = extractHeadings(source)
     expect(headingIndexAtLine(headings, 8)).toBe(1)
