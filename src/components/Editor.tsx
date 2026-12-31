@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { autocompletion, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
+import { yamlFrontmatter } from '@codemirror/lang-yaml'
 import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { highlightSelectionMatches, search, openSearchPanel, searchKeymap } from '@codemirror/search'
@@ -191,7 +192,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
       EditorView.lineWrapping,
       // Marks mistakes only when a spell check language is chosen in the settings.
       EditorView.contentAttributes.of({ 'aria-label': 'Markdown source', spellcheck: 'true', tabindex: '0' }),
-      markdown({ base: markdownLanguage, codeLanguages: languages }),
+      yamlFrontmatter({ content: markdown({ base: markdownLanguage, codeLanguages: languages }) }),
       syntaxHighlighting(prismHighlight),
       prismTheme,
       changeMarks,

@@ -1,0 +1,34 @@
+# Changelog
+
+## 0.2.0 (unreleased)
+
+### Your words are safe
+- Unsaved edits come back after a crash, and closing the window asks what to do with them
+- Saving keeps encoding, byte order mark and line endings, and replaces the file in one step
+- Renaming, deleting and changes from outside no longer lose or misplace edits
+- Undo, cursor and reading position survive tab switches and reloads
+
+### See what changed
+- Changes made by other programs are marked in the preview and the editor
+- Local version history with compare and restore
+
+### Connected notes
+- Wikilinks, embedded pictures, tags, and a list of the documents that link here
+- Suggestions for notes, paths and tags while typing
+- Links are updated when a file or folder is renamed
+
+### Reading and writing
+- Find in the preview, back and forward, and the same place kept between Edit, Split and Preview
+- Settings for theme, fonts, page width, spacing and your own CSS; optional spell check
+- Highlights, image sizes, hidden comments, and heading links that match GitHub
+- PDF export with bookmarks
+- Multiple cursors, and full keyboard use of the explorer, tabs and dialogs
+
+### Privacy and security
+- Images from the internet are blocked until allowed, per document
+- Documents have no other network access and no system permissions
+- Electron 45 and updated libraries
+
+## 0.1.0
+
+First version.

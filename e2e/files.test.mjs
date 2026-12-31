@@ -100,3 +100,11 @@ for (const [name, leave] of [
     assert.ok(await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5000, false))]), 'no process stays behind')
   })
 }
+
+test('front matter is not highlighted as a heading', async () => {
+  const { page } = await start({ 'README.md': '---\ntitle: x\n---\n\n# Real\n' })
+  await page.locator('.mode-switch [aria-label="Edit"]').click()
+  const size = (text) => page.locator('.cm-line', { hasText: text }).locator('span').last().evaluate((element) => parseFloat(getComputedStyle(element).fontSize))
+  await page.locator('.cm-line', { hasText: 'Real' }).locator('span').last().waitFor()
+  assert.ok(await size('Real') > await size('title'))
+})

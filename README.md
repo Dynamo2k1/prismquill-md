@@ -2,7 +2,7 @@
 
 ![PrismQuill MD](docs/prismquill-workspace.png)
 
-**PrismQuill MD** is a local-first desktop Markdown library, reader, and editor. Keep any number of files and folders open side by side in the explorer, move between documents with tabs and a fuzzy Quick Open, and read them in a polished GitHub-style preview.
+**PrismQuill MD** is a local-first desktop Markdown library, reader, and editor. Watch your documents change, see exactly what changed, and never lose a word: when an AI assistant, a script, or a sync tool edits an open file, PrismQuill marks the changes and keeps the earlier version. Keep any number of files and folders open side by side in the explorer, move between documents with tabs and a fuzzy Quick Open, and read them in a polished GitHub-style preview.
 
 It combines that preview with a CodeMirror source editor, live split view, a document outline, syntax highlighting, dark and light themes, relative image support, and safe local file access.
 
@@ -161,8 +161,8 @@ If the system does not provide FUSE 2, use the AppImage's extraction mode or the
 The [Release workflow](.github/workflows/release.yml) builds the Windows installer on Windows and the Linux packages on Linux, then attaches all of them to a GitHub Release. Update `version` in `package.json` if needed, then push a matching tag:
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 Follow the build under the repository's **Actions** tab; the release appears under **Releases** when it finishes. Running the workflow manually from the Actions tab builds the installers as downloadable artifacts without publishing a release.
