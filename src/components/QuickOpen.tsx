@@ -103,7 +103,7 @@ export function QuickOpen({ files, recentPaths, commands, initialQuery = '', onO
           />
           <kbd>Esc</kbd>
         </label>
-        <div className="palette-results" id="quick-open-results" role="listbox" ref={list}>
+        <div className="palette-results" id="quick-open-results" role="listbox" aria-label="Results" ref={list}>
           {!query.trim() && results.length > 0 && <div className="palette-group">{recentPaths.length > 0 ? 'Recently opened' : 'Files'}</div>}
           {results.map((row, index) => {
             const common = {

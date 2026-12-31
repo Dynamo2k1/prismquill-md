@@ -13,6 +13,8 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.{ts,tsx}', 'electron/**/*.test.mjs'],
     environment: 'jsdom',
+    // The contrast test reads the colours from the stylesheet.
+    css: true,
     setupFiles: './src/test/setup.ts',
   },
 })

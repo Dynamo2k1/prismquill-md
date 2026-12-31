@@ -2,6 +2,7 @@ import { ChevronRight, FilePlus2, FileText, Files, Folder, FolderOpen, FolderPlu
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Library, LibraryRoot, SearchResult, TreeNode } from '../types'
 import { filterTree } from '../lib/tree'
+import { chooseWithArrows, treeKeyDown, useTreeTabStop } from '../lib/focus'
 import { SearchPanel } from './SearchPanel'
 
 export type SidebarView = 'explorer' | 'search'
@@ -37,6 +38,12 @@ type SidebarProps = {
 }
 
 const INDENT = 14
+const MIN_WIDTH = 200
+const MAX_WIDTH = 480
+
+function clampWidth(width: number) {
+  return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width))
+}
 
 function containsPath(directory: string, candidate?: string | null) {
   return Boolean(candidate && (candidate.startsWith(`${directory}/`) || candidate.startsWith(`${directory}\\`)))
@@ -54,12 +61,14 @@ function FileRow({ node, depth, activePath, onSelect, trailing, onContext }: {
     <div
       role="treeitem"
       aria-selected={activePath === node.path}
-      tabIndex={0}
+      aria-level={depth + 1}
+      data-name={node.name}
+      tabIndex={-1}
       className={`tree-row tree-file ${activePath === node.path ? 'active' : ''}`}
       style={{ paddingLeft: 12 + depth * INDENT }}
       onClick={() => onSelect(node, false)}
       onDoubleClick={() => onSelect(node, true)}
-      onKeyDown={(event) => { if (event.key === 'Enter') onSelect(node, true) }}
+      onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) onSelect(node, true) }}
       onContextMenu={onContext}
       title={node.path}
     >
@@ -93,11 +102,13 @@ function TreeItem({ node, depth, activePath, onSelect, forceOpen, root, onContex
       <div
         role="treeitem"
         aria-expanded={expanded}
-        tabIndex={0}
+        aria-level={depth + 1}
+        data-name={node.name}
+        tabIndex={-1}
         className="tree-row tree-folder"
         style={{ paddingLeft: 12 + depth * INDENT - 4 }}
         onClick={() => setOpen(!expanded)}
-        onKeyDown={(event) => { if (event.key === 'Enter') setOpen(!expanded) }}
+        onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) setOpen(!expanded) }}
         onContextMenu={context}
         title={node.path}
       >
@@ -129,8 +140,8 @@ function FolderRoot({ root, tree, activePath, onSelect, onClose, forceOpen, onCo
   const expanded = forceOpen || open
   return (
     <div className="root-group" role="group">
-      <div className="tree-row root-row" role="treeitem" aria-expanded={expanded} tabIndex={0} title={root.rootPath}
-        onClick={() => setOpen(!expanded)} onKeyDown={(event) => { if (event.key === 'Enter') setOpen(!expanded) }}
+      <div className="tree-row root-row" role="treeitem" aria-expanded={expanded} aria-level={1} data-name={root.name} tabIndex={-1} title={root.rootPath}
+        onClick={() => setOpen(!expanded)} onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) setOpen(!expanded) }}
         onContextMenu={(event) => { event.preventDefault(); onContextMenu({ path: root.rootPath, kind: 'directory', root, isRoot: true }, event.clientX, event.clientY) }}>
         <ChevronRight size={13} className={`chevron ${expanded ? 'open' : ''}`} />
         <span className="tree-label">{root.name}</span>
@@ -154,6 +165,8 @@ function FolderRoot({ root, tree, activePath, onSelect, onClose, forceOpen, onCo
 export function Sidebar(props: SidebarProps) {
   const { library, activePath, width, onResize, onSelect, onCloseRoot, onOpenFile, onOpenFolder, onRefresh, onClearFiles, onNewFile, onContextMenu, view, onViewChange } = props
   const [query, setQuery] = useState('')
+  const tree = useRef<HTMLElement>(null)
+  useTreeTabStop(tree, view === 'explorer')
   const [filesOpen, setFilesOpen] = useState(() => {
     try { return localStorage.getItem('prismquill.openFilesSection') !== 'collapsed' } catch { return true }
   })
@@ -179,7 +192,7 @@ export function Sidebar(props: SidebarProps) {
     event.preventDefault()
     const startX = event.clientX
     const startWidth = width
-    const move = (moveEvent: PointerEvent) => onResize(Math.min(480, Math.max(200, startWidth + moveEvent.clientX - startX)))
+    const move = (moveEvent: PointerEvent) => onResize(clampWidth(startWidth + moveEvent.clientX - startX))
     const stop = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', stop)
@@ -193,11 +206,11 @@ export function Sidebar(props: SidebarProps) {
   return (
     <aside className="sidebar" style={{ width, flexBasis: width }}>
       <div className="sidebar-header">
-        <div className="sidebar-views" role="tablist" aria-label="Sidebar view">
-          <button role="tab" aria-selected={view === 'explorer'} className={view === 'explorer' ? 'active' : ''} onClick={() => onViewChange('explorer')} title="Explorer" aria-label="Explorer">
+        <div className="sidebar-views" role="tablist" aria-label="Sidebar view" onKeyDown={(event) => chooseWithArrows(event, '[role="tab"]')}>
+          <button role="tab" aria-selected={view === 'explorer'} tabIndex={view === 'explorer' ? 0 : -1} className={view === 'explorer' ? 'active' : ''} onClick={() => onViewChange('explorer')} title="Explorer" aria-label="Explorer">
             <Files size={15} />
           </button>
-          <button role="tab" aria-selected={view === 'search'} className={view === 'search' ? 'active' : ''} onClick={() => onViewChange('search')} title="Search in files (Ctrl+Shift+F)" aria-label="Search in files">
+          <button role="tab" aria-selected={view === 'search'} tabIndex={view === 'search' ? 0 : -1} className={view === 'search' ? 'active' : ''} onClick={() => onViewChange('search')} title="Search in files (Ctrl+Shift+F)" aria-label="Search in files">
             <Search size={15} />
           </button>
           <span className="panel-title">
@@ -221,7 +234,7 @@ export function Sidebar(props: SidebarProps) {
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter files" aria-label="Filter Markdown files" />
         {query && <button onClick={() => setQuery('')} aria-label="Clear filter"><X size={13} /></button>}
       </label>
-      <nav className="file-tree" role="tree" aria-label="Markdown files">
+      <nav className="file-tree" role="tree" aria-label="Markdown files" ref={tree} onKeyDown={treeKeyDown}>
         {files.length > 0 && (
           <section className="tree-section">
             <div className="section-title">
@@ -259,7 +272,14 @@ export function Sidebar(props: SidebarProps) {
         {query && files.length === 0 && folders.length === 0 && <p className="tree-note">No Markdown files match.</p>}
       </nav>
       </>)}
-      <div className="resize-handle" onPointerDown={startResize} role="separator" aria-orientation="vertical" aria-label="Resize sidebar" />
+      <div className="resize-handle" onPointerDown={startResize} role="separator" aria-orientation="vertical" aria-label="Resize sidebar"
+        tabIndex={0} aria-valuemin={MIN_WIDTH} aria-valuemax={MAX_WIDTH} aria-valuenow={Math.round(width)}
+        onKeyDown={(event) => {
+          const step = { ArrowLeft: -16, ArrowRight: 16 }[event.key]
+          if (!step) return
+          event.preventDefault()
+          onResize(clampWidth(width + step))
+        }} />
     </aside>
   )
 }

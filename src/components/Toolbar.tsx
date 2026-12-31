@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Columns2, Command, Download, FileCode2, FileEdit, FileText, ListTree, Maximize2, Moon, PanelLeftClose, PanelLeftOpen, Save, Search, Sun, View } from 'lucide-react'
 import { PrismLogo } from './PrismLogo'
+import { chooseWithArrows } from '../lib/focus'
 import type { ViewMode } from '../types'
 
 type ToolbarProps = {
@@ -75,7 +76,7 @@ export function Toolbar(props: ToolbarProps) {
       </div>
 
       <div className="toolbar-center">
-      <button className="search-pill" onClick={props.onQuickOpen} aria-label="Quick Open">
+      <button className="search-pill" onClick={props.onQuickOpen}>
         <Search size={14} />
         <span>Search files…</span>
         <kbd>Ctrl</kbd><kbd>P</kbd>
@@ -86,9 +87,9 @@ export function Toolbar(props: ToolbarProps) {
       </div>
 
       <div className="toolbar-actions">
-        <div className="mode-switch" role="radiogroup" aria-label="Document mode">
+        <div className="mode-switch" role="radiogroup" aria-label="Document mode" onKeyDown={(event) => chooseWithArrows(event, '[role="radio"]')}>
           {modes.map(({ value, label, icon: Icon }) => (
-            <button key={value} role="radio" aria-checked={props.mode === value} className={props.mode === value ? 'active' : ''} onClick={() => props.onMode(value)} title={label} aria-label={label}>
+            <button key={value} role="radio" aria-checked={props.mode === value} tabIndex={props.mode === value ? 0 : -1} className={props.mode === value ? 'active' : ''} onClick={() => props.onMode(value)} title={label} aria-label={label}>
               <Icon size={14} /><span>{label}</span>
             </button>
           ))}

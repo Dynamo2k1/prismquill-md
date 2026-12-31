@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { useDialogFocus } from '../lib/focus'
+
 export type MenuItem =
   | { kind?: 'item'; label: string; icon?: React.ReactNode; danger?: boolean; disabled?: boolean; onSelect: () => void }
   | { kind: 'separator' }
@@ -13,6 +15,7 @@ type Props = {
 
 export function ContextMenu({ x, y, items, onClose }: Props) {
   const menu = useRef<HTMLDivElement>(null)
+  useDialogFocus(menu)
   const [position, setPosition] = useState({ left: x, top: y })
 
   useLayoutEffect(() => {

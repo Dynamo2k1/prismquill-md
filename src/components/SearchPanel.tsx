@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CaseSensitive, ChevronRight, FileText, Regex, WholeWord, X } from 'lucide-react'
 import { errorMessage } from '../lib/errors'
+import { treeKeyDown, useTreeTabStop } from '../lib/focus'
 import type { SearchResponse, SearchResult } from '../types'
 
 type Props = {
@@ -28,6 +29,8 @@ export function SearchPanel({ focusKey, refreshKey, onOpenResult }: Props) {
   const [busy, setBusy] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const input = useRef<HTMLInputElement>(null)
+  const tree = useRef<HTMLDivElement>(null)
+  useTreeTabStop(tree)
 
   useEffect(() => { input.current?.focus(); input.current?.select() }, [focusKey])
 
@@ -80,9 +83,9 @@ export function SearchPanel({ focusKey, refreshKey, onOpenResult }: Props) {
         />
         {query && <button className="search-clear" onClick={() => setQuery('')} aria-label="Clear search"><X size={13} /></button>}
         <div className="search-options">
-          <button className={options.caseSensitive ? 'on' : ''} onClick={() => toggle('caseSensitive')} title="Match case" aria-pressed={options.caseSensitive}><CaseSensitive size={15} /></button>
-          <button className={options.wholeWord ? 'on' : ''} onClick={() => toggle('wholeWord')} title="Match whole word" aria-pressed={options.wholeWord} disabled={options.regex}><WholeWord size={15} /></button>
-          <button className={options.regex ? 'on' : ''} onClick={() => toggle('regex')} title="Use regular expression" aria-pressed={options.regex}><Regex size={15} /></button>
+          <button className={options.caseSensitive ? 'on' : ''} onClick={() => toggle('caseSensitive')} title="Match case" aria-label="Match case" aria-pressed={options.caseSensitive}><CaseSensitive size={15} /></button>
+          <button className={options.wholeWord ? 'on' : ''} onClick={() => toggle('wholeWord')} title="Match whole word" aria-label="Match whole word" aria-pressed={options.wholeWord} disabled={options.regex}><WholeWord size={15} /></button>
+          <button className={options.regex ? 'on' : ''} onClick={() => toggle('regex')} title="Use regular expression" aria-label="Use regular expression" aria-pressed={options.regex}><Regex size={15} /></button>
         </div>
       </div>
       <div className="search-summary" aria-live="polite">
@@ -91,7 +94,7 @@ export function SearchPanel({ focusKey, refreshKey, onOpenResult }: Props) {
           : response ? `${response.results.length.toLocaleString()}${response.truncated ? '+' : ''} result${response.results.length === 1 ? '' : 's'} in ${response.fileCount} file${response.fileCount === 1 ? '' : 's'}`
           : 'Search the text of every Markdown file in the library.'}
       </div>
-      <div className="search-results" role="tree" aria-label="Search results">
+      <div className="search-results" role="tree" aria-label="Search results" ref={tree} onKeyDown={treeKeyDown}>
         {groups.map(([path, results]) => {
           const open = !collapsed.has(path)
           const first = results[0]
@@ -101,8 +104,11 @@ export function SearchPanel({ focusKey, refreshKey, onOpenResult }: Props) {
                 className="search-file"
                 role="treeitem"
                 aria-expanded={open}
-                tabIndex={0}
+                aria-level={1}
+                data-name={first.name}
+                tabIndex={-1}
                 title={path}
+                onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.click() }}
                 onClick={() => setCollapsed((current) => { const next = new Set(current); if (open) next.add(path); else next.delete(path); return next })}
               >
                 <ChevronRight size={13} className={`chevron ${open ? 'open' : ''}`} />
@@ -116,7 +122,8 @@ export function SearchPanel({ focusKey, refreshKey, onOpenResult }: Props) {
                   key={`${result.line}:${result.column}`}
                   className="search-hit"
                   role="treeitem"
-                  tabIndex={0}
+                  aria-level={2}
+                  tabIndex={-1}
                   onClick={() => onOpenResult(result)}
                   onKeyDown={(event) => { if (event.key === 'Enter') onOpenResult(result) }}
                 >

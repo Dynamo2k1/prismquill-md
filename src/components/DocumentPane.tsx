@@ -6,6 +6,7 @@ import { patchPreview } from '../lib/patchPreview'
 import { useRenderedMarkdown } from '../hooks/useRenderedMarkdown'
 import { FindBar } from './FindBar'
 import { renderMermaidBlocks } from '../lib/mermaid'
+import { permitRemoteImages } from '../lib/remoteImages'
 import { Editor, type EditorHandle } from './Editor'
 import { FormatBar } from './FormatBar'
 
@@ -49,7 +50,16 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
   const pinnedHeading = useRef<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [findKey, setFindKey] = useState(0)
-  const html = useRenderedMarkdown(tab.draft, tab.path, remoteImages)
+  // Images appear only after the main process allowed them for this document, and the permission ends with it.
+  const [permitted, setPermitted] = useState<string | null>(null)
+  const [diagramImages, setDiagramImages] = useState(0)
+  useLayoutEffect(() => {
+    let current = true
+    void permitRemoteImages(remoteImages).then(() => { if (current) setPermitted(remoteImages ? tab.path : null) }, () => undefined)
+    return () => { current = false; void permitRemoteImages(false).catch(() => undefined) }
+  }, [remoteImages, tab.path])
+  const showImages = remoteImages && permitted === tab.path
+  const html = useRenderedMarkdown(tab.draft, tab.path, showImages)
   const shownPath = useRef<string | null>(null)
 
   useLayoutEffect(() => {
@@ -107,9 +117,12 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
     const root = article.current
     if (!root) return
     let cancelled = false
-    void renderMermaidBlocks(root, dark, () => cancelled).then(() => { anchors.current = null })
+    void renderMermaidBlocks(root, dark, showImages, () => cancelled).then((blocked) => {
+      anchors.current = null
+      if (!cancelled) setDiagramImages(blocked)
+    })
     return () => { cancelled = true }
-  }, [html, dark])
+  }, [html, dark, showImages])
 
   useEffect(() => {
     const root = article.current
@@ -205,7 +218,7 @@ const Preview = forwardRef<PreviewHandle, PreviewProps>(function Preview({ tab, 
       onKeyDown={() => { pinnedHeading.current = null }}
     >
       {findKey > 0 && <FindBar root={article} contentKey={html} focusKey={findKey} onClose={() => { setFindKey(0); pane.current?.focus() }} />}
-      {html.includes('data-remote-image="') && (
+      {!remoteImages && (diagramImages > 0 || html.includes('data-remote-image="')) && (
         <div className="image-notice" role="note">
           <ImageOff size={14} />
           <span>Images from the internet are blocked, because loading them tells their server you opened this file.</span>

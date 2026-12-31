@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { FileText, X } from 'lucide-react'
 import type { Tab } from '../types'
 import { isDirty } from '../hooks/useTabs'
+import { chooseWithArrows } from '../lib/focus'
 
 type Props = {
   tabs: Tab[]
@@ -31,7 +32,7 @@ export function TabBar({ tabs, activePath, onSelect, onClose, onPin }: Props) {
   if (tabs.length === 0) return null
 
   return (
-    <div className="tab-bar" ref={strip} role="tablist" aria-label="Open documents" onWheel={(event) => {
+    <div className="tab-bar" ref={strip} role="tablist" aria-label="Open documents" onKeyDown={(event) => chooseWithArrows(event, '[role="tab"]')} onWheel={(event) => {
       if (strip.current && event.deltaY !== 0) strip.current.scrollLeft += event.deltaY
     }}>
       {tabs.map((tab) => {
@@ -42,25 +43,27 @@ export function TabBar({ tabs, activePath, onSelect, onClose, onPin }: Props) {
             key={tab.path}
             role="tab"
             aria-selected={active}
+            aria-keyshortcuts="Delete"
             tabIndex={active ? 0 : -1}
             className={`tab ${active ? 'active' : ''} ${tab.preview ? 'preview' : ''} ${dirty ? 'dirty' : ''}`}
             title={tab.path}
             onClick={() => onSelect(tab.path)}
             onDoubleClick={() => onPin(tab.path)}
             onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(tab.path) } }}
-            onKeyDown={(event) => { if (event.key === 'Enter') onSelect(tab.path) }}
+            onKeyDown={(event) => {
+              if (event.target !== event.currentTarget) return
+              if (event.key === 'Enter') onPin(tab.path)
+              if (event.key === 'Delete') onClose(tab.path)
+            }}
           >
             <FileText size={14} className="tab-icon" />
             <span className="tab-name">{tab.name}</span>
             {(duplicates.get(tab.name) ?? 0) > 1 && <span className="tab-hint">{parentName(tab.path)}</span>}
-            <button
-              className="tab-close"
-              aria-label={`Close ${tab.name}`}
-              onClick={(event) => { event.stopPropagation(); onClose(tab.path) }}
-            >
-              <span className="tab-dot" aria-hidden="true" />
+            {/* Hidden from screen readers, which cannot reach a button inside a tab; Delete and Ctrl+W close it too. */}
+            <span className="tab-close" aria-hidden="true" title="Close (Ctrl+W)" onClick={(event) => { event.stopPropagation(); onClose(tab.path) }}>
+              <span className="tab-dot" />
               <X size={13} />
-            </button>
+            </span>
           </div>
         )
       })}

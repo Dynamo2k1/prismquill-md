@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Keyboard, RotateCcw, X } from 'lucide-react'
+import { useDialogFocus } from '../lib/focus'
 
 /** A small modal with one text field; Electron has no window.prompt. */
 export function InputDialog({ title, label, initialValue = '', confirmLabel, selectStem = false, onSubmit, onClose }: {
@@ -15,6 +16,8 @@ export function InputDialog({ title, label, initialValue = '', confirmLabel, sel
   const [value, setValue] = useState(initialValue)
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const form = useRef<HTMLFormElement>(null)
+  useDialogFocus(form)
 
   useEffect(() => {
     const element = input.current
@@ -34,7 +37,7 @@ export function InputDialog({ title, label, initialValue = '', confirmLabel, sel
 
   return (
     <div className="palette-backdrop" onMouseDown={onClose}>
-      <form className="dialog" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(event) => event.stopPropagation()} onSubmit={submit}
+      <form className="dialog" ref={form} role="dialog" aria-modal="true" aria-label={title} onMouseDown={(event) => event.stopPropagation()} onSubmit={submit}
         onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); onClose() } }}>
         <h2>{title}</h2>
         <label>
@@ -78,6 +81,7 @@ export type ShortcutGroup = { title: string; items: Array<[string, string]> }
 
 export function ShortcutSheet({ groups, onClose }: { groups: ShortcutGroup[]; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null)
+  useDialogFocus(panel)
   useEffect(() => { panel.current?.focus() }, [])
   return (
     <div className="palette-backdrop" onMouseDown={onClose}>

@@ -137,12 +137,14 @@ export type MenuAction =
   | 'command-palette'
   | 'shortcuts'
   | 'find'
+  | 'settings'
   | 'go-back'
   | 'go-forward'
   | 'save-and-close'
   | 'save-and-reload'
 
 export type ExportRequest = {
+  remoteImages: boolean
   path: string
   html: string
   css: string
@@ -210,6 +212,11 @@ export type PrismQuillApi = {
   /** Opens a file or folder dropped on the window. */
   openDropped: (file: File) => Promise<OpenResult>
   allowRemoteImages: (allowed: boolean) => Promise<void>
+  spellcheckLanguages: () => Promise<string[]>
+  /** Turns the spell checker on for a language, downloading its dictionary, or off with an empty string. */
+  setSpellcheck: (language: string) => Promise<void>
+  customStyles: () => Promise<string>
+  openCustomStyles: () => Promise<void>
   openTour: () => Promise<OpenResult>
   exportDocument: (request: ExportRequest) => Promise<{ path: string } | null>
   saveAsset: (currentFile: string, bytes: Uint8Array, extension: string) => Promise<string>

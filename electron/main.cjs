@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } = require('electron')
+const { app, BrowserWindow, Menu, dialog, ipcMain, protocol, screen, session, shell } = require('electron')
 const fs = require('node:fs/promises')
 const fsSync = require('node:fs')
 const os = require('node:os')
@@ -51,8 +51,10 @@ const runSearch = createSearcher({ maxFileBytes: MAX_SEARCH_FILE_BYTES, maxResul
 let draftStore = null
 let discardingDrafts = false
 let windowClosing = false
-let remoteImagesAllowed = false
+/** Pages now showing a document whose internet images the user allowed. */
+const remoteImagePages = new Set()
 let startup = Promise.resolve()
+let spellcheckOn = false
 
 /** Registers a request handler that answers only the app's own page. */
 function handle(channel, listener) {
@@ -65,12 +67,15 @@ function handle(channel, listener) {
 /** Documents are untrusted: they get no permissions and no network, except images the user allowed. */
 function restrictSession() {
   const allowed = new Set(['clipboard-sanitized-write'])
+  // Off until a language is chosen, because Chromium downloads the dictionary by itself.
+  session.defaultSession.setSpellCheckerEnabled(false)
   session.defaultSession.setPermissionRequestHandler((_contents, permission, respond) => respond(allowed.has(permission)))
   session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed.has(permission))
   const developmentHost = process.env.VITE_DEV_SERVER_URL ? new URL(process.env.VITE_DEV_SERVER_URL).host : null
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (details, respond) => {
-    const image = details.resourceType === 'image' && details.url.startsWith('https:')
-    respond({ cancel: !(remoteImagesAllowed && image) && new URL(details.url).host !== developmentHost })
+    const dictionary = spellcheckOn && details.webContentsId === undefined && /^https:\/\/(?:[\w-]+\.gvt1\.com|dl\.google\.com)\//.test(details.url)
+    const image = details.resourceType === 'image' && details.url.startsWith('https:') && remoteImagePages.has(details.webContentsId)
+    respond({ cancel: !dictionary && !image && new URL(details.url).host !== developmentHost })
   })
 }
 
@@ -815,6 +820,8 @@ async function exportDocument(request) {
     show: false,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
   })
+  const pageId = printer.webContents.id
+  if (request.remoteImages === true) remoteImagePages.add(pageId)
   try {
     await fs.writeFile(htmlPath, page, 'utf8')
     await printer.loadURL(pathToFileURL(htmlPath).toString())
@@ -833,6 +840,7 @@ async function exportDocument(request) {
     return { path: result.filePath }
   } finally {
     printer.destroy()
+    remoteImagePages.delete(pageId)
     fs.rm(temporary, { recursive: true, force: true }).catch(() => {})
   }
 }
@@ -885,6 +893,8 @@ function installMenu() {
         { type: 'separator' },
         item('Refresh Library', 'F5', 'refresh'),
         { type: 'separator' },
+        item('Settings…', 'Ctrl+,', 'settings'),
+        { type: 'separator' },
         { role: 'quit' },
       ],
     },
@@ -922,12 +932,70 @@ function installMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+/** Turns the spell checker on for one language and waits until its dictionary is ready. */
+async function setSpellcheck(language) {
+  const target = session.defaultSession
+  spellcheckOn = Boolean(language)
+  if (!language) { target.setSpellCheckerEnabled(false); return }
+  if (!target.availableSpellCheckerLanguages.includes(language)) throw new Error('That language has no dictionary.')
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error('The dictionary took too long to download. Check the connection and try again.')), 60_000)
+    const ready = (_event, code) => { if (code === language || language.startsWith(code) || code.startsWith(language)) finish() }
+    const failed = () => finish(new Error('The dictionary could not be downloaded. Check the connection and try again.'))
+    function finish(error) {
+      clearTimeout(timer)
+      target.off('spellcheck-dictionary-initialized', ready)
+      target.off('spellcheck-dictionary-download-failure', failed)
+      if (error) { spellcheckOn = false; target.setSpellCheckerEnabled(false); reject(error) } else resolve()
+    }
+    target.on('spellcheck-dictionary-initialized', ready)
+    target.on('spellcheck-dictionary-download-failure', failed)
+    target.setSpellCheckerEnabled(true)
+    // Choosing the current language again would not load it a second time.
+    target.setSpellCheckerLanguages([])
+    target.setSpellCheckerLanguages([language])
+  })
+}
+
+/** The right-click menu for text; the explorer shows its own. */
+function showTextMenu(params) {
+  const contents = mainWindow.webContents
+  const items = []
+  if (params.misspelledWord) {
+    for (const word of params.dictionarySuggestions) items.push({ label: word, click: () => contents.replaceMisspelling(word) })
+    if (params.dictionarySuggestions.length === 0) items.push({ label: 'No suggestions', enabled: false })
+    items.push({ label: 'Add to Dictionary', click: () => session.defaultSession.addWordToSpellCheckerDictionary(params.misspelledWord) }, { type: 'separator' })
+  }
+  if (params.isEditable) items.push({ role: 'cut', enabled: params.editFlags.canCut }, { role: 'copy', enabled: params.editFlags.canCopy }, { role: 'paste' }, { type: 'separator' }, { role: 'selectAll' })
+  else if (params.selectionText.trim()) items.push({ role: 'copy' })
+  if (items.length > 0) Menu.buildFromTemplate(items).popup({ window: mainWindow })
+}
+
+const windowFile = () => path.join(app.getPath('userData'), 'window.json')
+
+/** The window's last place, unless the screen it was on is gone. */
+function savedWindow() {
+  try {
+    const { x, y, width, height, maximized } = JSON.parse(require('node:fs').readFileSync(windowFile(), 'utf8'))
+    if (![x, y, width, height].every(Number.isInteger)) return {}
+    const visible = screen.getAllDisplays().some(({ workArea }) => x < workArea.x + workArea.width - 80 && x + width > workArea.x + 80 && y >= workArea.y - 20 && y < workArea.y + workArea.height - 80)
+    return { width, height, ...(visible ? { x, y } : {}), maximized: maximized === true }
+  } catch { return {} }
+}
+
+function rememberWindow() {
+  const bounds = { ...mainWindow.getNormalBounds(), maximized: mainWindow.isMaximized() }
+  try { require('node:fs').writeFileSync(windowFile(), JSON.stringify(bounds)) } catch { /* The next start uses the default size. */ }
+}
+
 function createWindow() {
+  const { maximized, ...bounds } = savedWindow()
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 900,
-    minHeight: 620,
+    ...bounds,
+    minWidth: 640,
+    minHeight: 480,
     show: false,
     backgroundColor: '#0d1117',
     title: 'PrismQuill MD',
@@ -940,8 +1008,9 @@ function createWindow() {
       webSecurity: true,
     },
   })
-  mainWindow.once('ready-to-show', () => mainWindow.show())
-  mainWindow.on('close', () => { windowClosing = true })
+  mainWindow.once('ready-to-show', () => { if (maximized) mainWindow.maximize(); mainWindow.show() })
+  mainWindow.on('close', () => { windowClosing = true; rememberWindow() })
+  mainWindow.webContents.on('context-menu', (_event, params) => showTextMenu(params))
   // Electron cancels the close without a word when the page has unsaved edits, so ask here.
   mainWindow.webContents.on('will-prevent-unload', (event) => {
     const closing = windowClosing
@@ -1029,7 +1098,19 @@ handle('workspace:open-dropped', (_event, targetPath) => {
   if (typeof targetPath !== 'string' || !targetPath) throw new Error('That item is not a file on this computer.')
   return openRoot(targetPath)
 })
-handle('images:allow-remote', (_event, allowed) => { remoteImagesAllowed = allowed === true })
+handle('images:allow-remote', (event, allowed) => {
+  if (allowed === true) remoteImagePages.add(event.sender.id)
+  else remoteImagePages.delete(event.sender.id)
+})
+handle('spellcheck:languages', () => session.defaultSession.availableSpellCheckerLanguages)
+handle('spellcheck:set', (_event, language) => setSpellcheck(typeof language === 'string' ? language : ''))
+handle('styles:read', () => fs.readFile(path.join(app.getPath('userData'), 'custom.css'), 'utf8').catch(() => ''))
+handle('styles:open', async () => {
+  const file = path.join(app.getPath('userData'), 'custom.css')
+  await fs.writeFile(file, '/* Your own styles for PrismQuill MD. For example:\n\n.markdown-body { max-width: 720px; }\n.markdown-body h1 { color: teal; }\n*/\n', { flag: 'wx' }).catch((error) => { if (error.code !== 'EEXIST') throw error })
+  const problem = await shell.openPath(file)
+  if (problem) shell.showItemInFolder(file)
+})
 handle('recent:list', () => readRecent())
 handle('recent:clear', async () => { await writeRecent([]); return [] })
 handle('recent:open', async (_event, targetPath) => {

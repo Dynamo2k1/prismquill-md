@@ -52,7 +52,7 @@ function topLine(view: EditorView) {
 const externalSync = Annotation.define<boolean>()
 
 const prismTheme = EditorView.theme({
-  '&': { height: '100%', color: 'var(--text-1)', backgroundColor: 'var(--editor-bg)', fontSize: '13.5px' },
+  '&': { height: '100%', color: 'var(--text-1)', backgroundColor: 'var(--editor-bg)', fontSize: 'var(--editor-font-size, 13.5px)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.75', overflow: 'auto' },
   '.cm-content': { padding: '28px 0 50vh', caretColor: 'var(--accent)', maxWidth: '920px' },
@@ -161,6 +161,8 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
       highlightSelectionMatches(),
       search({ top: true }),
       EditorView.lineWrapping,
+      // Marks mistakes only when a spell check language is chosen in the settings.
+      EditorView.contentAttributes.of({ 'aria-label': 'Markdown source', spellcheck: 'true', tabindex: '0' }),
       markdown({ base: markdownLanguage, codeLanguages: languages }),
       syntaxHighlighting(prismHighlight),
       prismTheme,

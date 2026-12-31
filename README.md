@@ -40,7 +40,9 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 - Load relative local images through a restricted app protocol
 - Detect external file changes before saving
 - Start file dialogs in the folder you used last, and remember recent files and folders
-- Toggle polished dark and light themes
+- Choose the theme (or follow the system), reading font, page width, line spacing and editor text size in **Settings** (`Ctrl + ,`), or add your own `custom.css`
+- Check spelling in 50+ languages; it is off until you choose one, which downloads that dictionary once
+- Use everything from the keyboard: arrow keys and type-to-find in the explorer, arrows in tabs and modes
 - Launch from the desktop menu, or open a path directly from the command line
 
 ## Download
@@ -120,6 +122,7 @@ npm run dev
 | Toggle outline | `Ctrl/Cmd + Shift + L` |
 | Toggle edit/preview | `Ctrl/Cmd + E` |
 | Focus mode | `Ctrl/Cmd + Shift + Enter` (`Esc` to leave) |
+| Settings | `Ctrl/Cmd + ,` |
 | All shortcuts | `Ctrl/Cmd + /` |
 | Bold / italic / link | `Ctrl/Cmd + B` / `Ctrl/Cmd + I` / `Ctrl/Cmd + K` (in the editor) |
 | Strikethrough / inline code | `Ctrl/Cmd + Shift + X` / ``Ctrl/Cmd + ` `` |

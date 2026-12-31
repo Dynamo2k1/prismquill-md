@@ -1,3 +1,5 @@
+import { remoteImagesSettled, stripRemoteImages } from './remoteImages'
+
 type MermaidApi = typeof import('mermaid').default
 
 let mermaidPromise: Promise<MermaidApi> | null = null
@@ -46,24 +48,35 @@ async function renderDiagram(code: string, dark: boolean): Promise<string> {
   })
 }
 
-/** Replaces each `.mermaid-src` block inside root with its rendered diagram. */
-export async function renderMermaidBlocks(root: HTMLElement, dark: boolean, cancelled: () => boolean) {
+/** Replaces each `.mermaid-src` block inside root with its diagram; returns how many internet images were left out. */
+export async function renderMermaidBlocks(root: HTMLElement, dark: boolean, remoteImages: boolean, cancelled: () => boolean) {
+  let blocked = 0
+  await remoteImagesSettled()
+  if (cancelled()) return blocked
   const blocks = Array.from(root.querySelectorAll<HTMLElement>('.mermaid-block'))
   for (const block of blocks) {
     const source = block.querySelector('.mermaid-src')
     const code = source?.textContent ?? block.dataset.code ?? ''
     if (!code.trim()) continue
-    const version = `${dark ? 'dark' : 'light'}\n${code}`
-    if (block.dataset.rendered === version) continue
+    const version = `${dark ? 'dark' : 'light'} ${remoteImages}\n${code}`
+    if (block.dataset.rendered === version) { blocked += Number(block.dataset.blockedImages ?? 0); continue }
     block.dataset.code = code
     try {
-      const svg = await renderDiagram(code, dark)
-      if (cancelled()) return
-      block.innerHTML = svg
+      // A diagram whose picture cannot load fails as a whole, so leave blocked pictures out before drawing.
+      let pictures = 0
+      const allowedCode = remoteImages ? code : code.replace(/\bimg:\s*(["'])\s*(?:https?:)?\/\/.*?\1\s*,?/gi, () => { pictures += 1; return '' })
+      const svg = await renderDiagram(allowedCode, dark)
+      if (cancelled()) return blocked
+      const diagram = document.createElement('template')
+      diagram.innerHTML = svg
+      const removed = pictures + (remoteImages ? 0 : stripRemoteImages(diagram.content as unknown as Element))
+      block.replaceChildren(diagram.content)
+      block.dataset.blockedImages = String(removed)
+      blocked += removed
       block.dataset.rendered = version
       block.classList.remove('mermaid-error')
     } catch (error) {
-      if (cancelled()) return
+      if (cancelled()) return blocked
       block.dataset.rendered = version
       block.classList.add('mermaid-error')
       const message = document.createElement('div')
@@ -74,4 +87,5 @@ export async function renderMermaidBlocks(root: HTMLElement, dark: boolean, canc
       block.replaceChildren(message, pre)
     }
   }
+  return blocked
 }

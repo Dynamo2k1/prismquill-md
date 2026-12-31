@@ -182,6 +182,12 @@ function applyImageSize(token: Token) {
   if (match[3]) token.attrSet('height', match[3])
 }
 
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.classList?.contains('task-list-item-checkbox')) node.setAttribute('aria-label', 'Task done')
+  // Repeats the heading for a mouse only; screen readers list the headings themselves.
+  if (node.classList?.contains('heading-anchor')) node.setAttribute('tabindex', '-1')
+})
+
 let renderer: MarkdownItInstance | null = null
 
 function frontMatterCard(entries: Array<[string, string]>, escape: (value: string) => string) {

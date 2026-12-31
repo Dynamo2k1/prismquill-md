@@ -34,7 +34,7 @@ export async function renderForExport(source: string, path: string, remoteImages
   host.append(article)
   document.body.append(host)
   try {
-    await renderMermaidBlocks(article, false, () => false)
+    await renderMermaidBlocks(article, false, remoteImages, () => false)
     return article.innerHTML
   } finally {
     host.remove()

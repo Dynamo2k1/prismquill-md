@@ -10,7 +10,7 @@ PrismQuill reads and edits local Markdown selected by the user. Markdown content
 
 Filesystem access is limited to the files and folders the user has opened: each open file's canonical path and everything beneath each open folder's canonical path. Symlinks that resolve outside those boundaries are rejected. The local image protocol accepts only supported image formats within the same boundaries, plus the folder that holds a file opened on its own, so its images can be shown. The list of open files and folders is saved in the application's settings and restored on the next launch, at the same trust level as the recent-items list; closing an item in the explorer removes it from that boundary.
 
-The page showing a document has no network access, except for HTTPS images after the user allows them, and system permissions such as location, camera and notifications are refused. Only the app's own page can call the file operations.
+The page showing a document has no network access, except for HTTPS images in the documents where the user allowed them, and choosing a spell check language downloads its dictionary from Google, and system permissions such as location, camera and notifications are refused. Only the app's own page can call the file operations.
 
 Unsaved edits are backed up in the application's data folder so they survive a crash, and removed once they are saved or discarded.
 

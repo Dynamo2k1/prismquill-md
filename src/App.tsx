@@ -8,11 +8,13 @@ import { QuickOpen, type PaletteCommand } from './components/QuickOpen'
 import { Sidebar, type ExplorerTarget, type SidebarView } from './components/Sidebar'
 import { StatusBar } from './components/StatusBar'
 import { TabBar } from './components/TabBar'
+import { SettingsDialog } from './components/SettingsDialog'
 import { Toast, type ToastMessage } from './components/Toast'
 import { Toolbar } from './components/Toolbar'
 import { ContextMenu, type MenuItem } from './components/ContextMenu'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ChangedBanner, InputDialog, ShortcutSheet, type ShortcutGroup } from './components/Dialogs'
+import { usePreferences } from './hooks/usePreferences'
 import { isDirty, useTabs } from './hooks/useTabs'
 import { useLibrary } from './hooks/useLibrary'
 import { errorMessage } from './lib/errors'
@@ -91,7 +93,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => storedBoolean('prismquill.sidebar', true))
   const [outlineOpen, setOutlineOpen] = useState(() => storedBoolean('prismquill.outline', true))
   const [sidebarWidth, setSidebarWidth] = useState(storedWidth)
-  const [dark, setDark] = useState(() => storedBoolean('prismquill.dark', true))
+  const { preferences, change: changePreferences, dark } = usePreferences()
   const [autosave, setAutosave] = useState(() => storedBoolean('prismquill.autosave', false))
   const [readingScale, setReadingScale] = useState(storedScale)
   const [palette, setPalette] = useState<string | null>(null)
@@ -100,6 +102,7 @@ export default function App() {
   const [libraryVersion, setLibraryVersion] = useState(0)
   const [focusMode, setFocusMode] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -123,7 +126,6 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    store('prismquill.dark', String(dark))
   }, [dark])
 
   useEffect(() => {
@@ -151,7 +153,7 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([window.prismquill.getInitialState(), window.prismquill.getRecent(), window.prismquill.allowRemoteImages(remoteImages)])
+    Promise.all([window.prismquill.getInitialState(), window.prismquill.getRecent()])
       .then(async ([initial, recent]) => {
         if (cancelled) return
         lib.setLibrary(initial.library)
@@ -221,14 +223,30 @@ export default function App() {
     places.current = { back: [...places.current.back, place].slice(-100), forward: [] }
   }, [activeTab, topLines])
 
-  const allowRemoteImages = useCallback(async (always: boolean) => {
+  const setRemoteImagesAlways = useCallback((allowed: boolean) => {
+    setRemoteImages(allowed)
+    if (!allowed) setRemoteImagePaths(new Set())
+    store('prismquill.remoteImages', String(allowed))
+  }, [])
+
+  const allowRemoteImages = useCallback((always: boolean) => {
     if (!activeTab) return
-    await window.prismquill.allowRemoteImages(true)
-    if (always) {
-      setRemoteImages(true)
-      store('prismquill.remoteImages', 'true')
-    } else setRemoteImagePaths((current) => new Set([...current, activeTab.path]))
-  }, [activeTab])
+    if (always) setRemoteImagesAlways(true)
+    else setRemoteImagePaths((current) => new Set([...current, activeTab.path]))
+  }, [activeTab, setRemoteImagesAlways])
+
+  // The saved spell check language, and the user's own styles, which are read again when they come back from editing them.
+  useEffect(() => {
+    if (preferences.spellcheck) void window.prismquill.setSpellcheck(preferences.spellcheck).catch(() => undefined)
+    const style = document.createElement('style')
+    document.head.append(style)
+    const load = () => void window.prismquill.customStyles().then((css) => { if (style.textContent !== css) style.textContent = css })
+    load()
+    window.addEventListener('focus', load)
+    return () => { window.removeEventListener('focus', load); style.remove() }
+    // Only at start; the settings dialog applies later changes itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Files and folders dropped anywhere on the window open; images keep going to the editor.
   useEffect(() => {
@@ -469,8 +487,9 @@ export default function App() {
     if (!activeTab || exporting) return
     setExporting(true)
     try {
-      const html = await renderForExport(activeTab.draft, activeTab.path, remoteImages || remoteImagePaths.has(activeTab.path))
-      const result = await window.prismquill.exportDocument({ path: activeTab.path, html, css: collectCss(), format })
+      const showImages = remoteImages || remoteImagePaths.has(activeTab.path)
+      const html = await renderForExport(activeTab.draft, activeTab.path, showImages)
+      const result = await window.prismquill.exportDocument({ path: activeTab.path, html, css: collectCss(), format, remoteImages: showImages })
       if (result) notify('success', `Exported ${result.path.split(/[\\/]/).pop()}`)
     } catch (error) {
       notify('error', errorMessage(error, 'Export failed.'))
@@ -519,6 +538,7 @@ export default function App() {
     'export-pdf': () => void exportAs('pdf'),
     search: () => { if (library.roots.length > 0) showSearch() },
     shortcuts: () => setShortcutsOpen(true),
+    settings: () => setSettingsOpen(true),
     find: () => { if (mode !== 'edit') previewRef.current?.find() },
     'go-back': () => void travel('back'),
     'go-forward': () => void travel('forward'),
@@ -539,7 +559,7 @@ export default function App() {
 
   useEffect(() => window.prismquill.onMenuAction((action) => runAction(action, 'menu')), [runAction])
 
-  const modalOpen = shortcutsOpen || menu !== null || dialog !== null
+  const modalOpen = shortcutsOpen || menu !== null || dialog !== null || settingsOpen
   const overlayOpen = palette !== null || modalOpen
   useEffect(() => {
     function handleKeyboard(event: KeyboardEvent) {
@@ -603,7 +623,8 @@ export default function App() {
       { id: 'focus', group: 'View', label: focusMode ? 'Leave focus mode' : 'Focus mode', shortcut: 'Ctrl+Shift+Enter', run: run('toggle-focus') },
       { id: 'sidebar', group: 'View', label: 'Toggle sidebar', shortcut: 'Ctrl+\\', run: run('toggle-sidebar') },
       { id: 'outline', group: 'View', label: 'Toggle outline', shortcut: 'Ctrl+Shift+L', run: run('toggle-outline') },
-      { id: 'theme', group: 'View', label: dark ? 'Switch to light theme' : 'Switch to dark theme', run: () => setDark((current) => !current) },
+      { id: 'settings', group: 'App', label: 'Settings', shortcut: 'Ctrl+,', run: run('settings') },
+      { id: 'theme', group: 'View', label: dark ? 'Switch to light theme' : 'Switch to dark theme', run: () => changePreferences({ theme: dark ? 'light' : 'dark' }) },
       { id: 'bigger', group: 'View', label: 'Larger reading text', run: () => setReadingScale((current) => Math.min(1.5, Math.round((current + 0.1) * 10) / 10)) },
       { id: 'smaller', group: 'View', label: 'Smaller reading text', run: () => setReadingScale((current) => Math.max(0.8, Math.round((current - 0.1) * 10) / 10)) },
       { id: 'reset-size', group: 'View', label: 'Reset reading text size', run: () => setReadingScale(1) },
@@ -611,7 +632,7 @@ export default function App() {
       { id: 'tour', group: 'Help', label: 'Open the feature tour', run: () => void openTour() },
     ]
     return list.filter((command): command is PaletteCommand => Boolean(command))
-  }, [activeTab, autosave, closeUnusedFiles, dark, focusMode, hasDocument, newEntry, openTour, renameEntry, runAction, setMode, toggleAutosave])
+  }, [activeTab, autosave, changePreferences, closeUnusedFiles, dark, focusMode, hasDocument, newEntry, openTour, renameEntry, runAction, setMode, toggleAutosave])
 
   if (loading) {
     return (
@@ -645,7 +666,7 @@ export default function App() {
           onSave={() => void tabs.saveActive()}
           onToggleSidebar={toggleSidebar}
           onToggleOutline={toggleOutline}
-          onToggleTheme={() => setDark((current) => !current)}
+          onToggleTheme={() => changePreferences({ theme: dark ? 'light' : 'dark' })}
           onToggleFocus={() => setFocusMode(true)}
           onExport={(format) => void exportAs(format)}
           onMode={setMode}
@@ -707,7 +728,7 @@ export default function App() {
                     onSaveImage={saveImage}
                     onCopied={(text) => notify('success', text)}
                     remoteImages={remoteImages || remoteImagePaths.has(activeTab.path)}
-                    onAllowRemoteImages={(always) => void allowRemoteImages(always)}
+                    onAllowRemoteImages={allowRemoteImages}
                     topLines={topLines}
                   />
                   </ErrorBoundary>
@@ -754,6 +775,17 @@ export default function App() {
           onGoToLine={hasDocument ? jumpToLine : undefined}
         />
       )}
+      {settingsOpen && (
+        <SettingsDialog
+          preferences={preferences}
+          onChange={changePreferences}
+          autosave={autosave}
+          onToggleAutosave={toggleAutosave}
+          remoteImages={remoteImages}
+          onRemoteImages={setRemoteImagesAlways}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       {shortcutsOpen && <ShortcutSheet groups={SHORTCUT_GROUPS} onClose={() => setShortcutsOpen(false)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {dialog && (
@@ -796,6 +828,7 @@ const SHORTCUTS: Array<[string, MenuAction]> = [
   ['ctrl+alt+\\', 'toggle-sidebar'],
   ['f5', 'refresh'],
   ['ctrl+f', 'find'],
+  ['ctrl+,', 'settings'],
   ['alt+arrowleft', 'go-back'],
   ['alt+arrowright', 'go-forward'],
 ]
@@ -832,7 +865,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       ['Close tab', 'Ctrl+W'], ['Reopen closed tab', 'Ctrl+Shift+T'], ['Next / previous tab', 'Ctrl+Tab Ctrl+Shift+Tab'],
       ['Edit ↔ preview', 'Ctrl+E'], ['Back / forward', 'Alt+← Alt+→'], ['Focus mode', 'Ctrl+Shift+Enter'], ['Toggle sidebar', 'Ctrl+\\'],
-      ['Toggle outline', 'Ctrl+Shift+L'], ['This sheet', 'Ctrl+/'],
+      ['Toggle outline', 'Ctrl+Shift+L'], ['Settings', 'Ctrl+,'], ['This sheet', 'Ctrl+/'],
     ],
   },
   {
