@@ -1,9 +1,16 @@
+import path from 'node:path'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 
 const { createResolver, findLinks, findTags, planRename } = createRequire(import.meta.url)('./links.cjs')
-const rootOf = (file) => file.startsWith('/lib/') ? '/lib' : file.startsWith('/other/') ? '/other' : null
-const rename = (texts, from, to) => Object.fromEntries([...planRename(new Map(Object.entries(texts)), rootOf, from, to)].map(([file, { content }]) => [file, content]))
+// Tests write paths the Linux way; on Windows they become C:\\lib\\… here and are turned back afterwards.
+const native = (file) => path.resolve(file)
+const plain = (file) => file && `/${path.relative(path.resolve('/'), file).replaceAll('\\', '/')}`
+const rootOf = (file) => ['/lib', '/other'].map(native).find((root) => file.startsWith(root + path.sep)) ?? null
+const rename = (texts, from, to) => {
+  const files = new Map(Object.entries(texts).map(([file, text]) => [native(file), text]))
+  return Object.fromEntries([...planRename(files, rootOf, native(from), native(to))].map(([file, { content }]) => [plain(file), content]))
+}
 
 describe('links', () => {
   it('finds links outside code only', () => {
@@ -24,7 +31,8 @@ describe('links', () => {
   })
 
   it('resolves names like Obsidian', () => {
-    const resolver = createResolver(['/lib/Note.md', '/lib/a/Note.md', '/lib/a/x.md', '/lib/b/deep/Only.md', '/other/Far.md'], rootOf)
+    const found = createResolver(['/lib/Note.md', '/lib/a/Note.md', '/lib/a/x.md', '/lib/b/deep/Only.md', '/other/Far.md'].map(native), rootOf)
+    const resolver = { wiki: (from, name) => plain(found.wiki(native(from), name)), path: (from, name) => plain(found.path(native(from), name)) }
     expect(resolver.wiki('/lib/a/x.md', 'note')).toBe('/lib/a/Note.md')
     expect(resolver.wiki('/lib/b/deep/Only.md', 'Note')).toBe('/lib/Note.md')
     expect(resolver.wiki('/lib/a/x.md', 'deep/Only')).toBe('/lib/b/deep/Only.md')
