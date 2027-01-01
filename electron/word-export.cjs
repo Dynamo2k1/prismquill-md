@@ -39,13 +39,29 @@ function runPandoc(args, input, { directory, program = 'pandoc', timeoutMs = 60_
   })
 }
 
+/**
+ * Returns the address of an embedded picture, built again from its decoded data, or null for any other
+ * address. Whatever Pandoc does with an address it cannot read, such as taking it for a file, the result
+ * is always one that it can read.
+ */
+function embeddedPicture(address) {
+  const comma = address.indexOf(',')
+  const type = /^data:image\/(png|jpeg|gif|webp|avif|svg\+xml);base64$/i.exec(comma < 0 ? '' : address.slice(0, comma))
+  const data = type && Buffer.from(address.slice(comma + 1), 'base64').toString('base64')
+  return data ? `data:image/${type[1].toLowerCase()};base64,${data}` : null
+}
+
 /** Removes everything that could make Pandoc open a file or an address: pictures that are not embedded, and raw code. */
 function onlyEmbedded(document) {
   const waiting = [document.blocks]
   while (waiting.length > 0) {
     const value = waiting.pop()
     if (!value || typeof value !== 'object') continue
-    if (value.t === 'Image' && !/^data:image\//i.test(value.c[2][0])) { value.t = 'Span'; value.c = [['', [], []], value.c[1]] }
+    if (value.t === 'Image') {
+      const picture = embeddedPicture(value.c[2][0])
+      if (picture) value.c[2][0] = picture
+      else { value.t = 'Span'; value.c = [['', [], []], value.c[1]] }
+    }
     else if (value.t === 'RawInline') { value.t = 'Str'; value.c = '' }
     else if (value.t === 'RawBlock') { value.t = 'Plain'; value.c = [] }
     for (const child of Object.values(value)) if (child && typeof child === 'object') waiting.push(child)
@@ -56,12 +72,19 @@ function onlyEmbedded(document) {
 /**
  * Turns a page into a Word document with Pandoc. The page comes from a document that may be hostile, so
  * Pandoc reads it in its sandbox, without access to files or the internet. The packages of some Linux
- * systems cannot write Word files in the sandbox; the second step therefore runs outside of it, and only
- * gets text and embedded pictures.
+ * systems cannot write Word files in the sandbox. Only then does the second step run outside of it. Either
+ * way it gets nothing but text and embedded pictures.
  */
 async function writeWord(html, outputPath, options) {
   const document = JSON.parse(await runPandoc(['--sandbox', '-f', 'html', '-t', 'json'], html, options))
-  await runPandoc(['-f', 'json', '-t', 'docx', '-o', outputPath], JSON.stringify(onlyEmbedded(document)), options)
+  const input = JSON.stringify(onlyEmbedded(document))
+  const write = ['-f', 'json', '-t', 'docx', '-o', outputPath]
+  try {
+    await runPandoc(['--sandbox', ...write], input, options)
+  } catch (error) {
+    if (!/Could not find data file/i.test(error.message)) throw error
+    await runPandoc(write, input, options)
+  }
 }
 
 module.exports = { writeWord, onlyEmbedded, PandocMissing }

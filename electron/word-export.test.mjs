@@ -29,12 +29,14 @@ it.skipIf(process.platform === 'win32')('reports an old version, other errors, a
 it('lets Pandoc see nothing but embedded pictures', () => {
   const image = (url) => ({ t: 'Image', c: [['', [], []], [{ t: 'Str', c: 'alt' }], [url, '']] })
   const document = { meta: { title: 1 }, blocks: [
-    { t: 'Para', c: [image('/etc/passwd'), image('https://example.com/a.png'), image('data:image/png;base64,AA=='), { t: 'RawInline', c: ['openxml', '<x/>'] }] },
+    { t: 'Para', c: [image('/etc/passwd'), image('https://example.com/a.png'), image('data:image/png;base64,AA=='), image('data:image/../../../etc/passwd'), image('data:image/png;base64,../../etc/%00passwd?'), image('data:image/png,/etc/passwd'), image('data:text/html;base64,AA=='), { t: 'RawInline', c: ['openxml', '<x/>'] }] },
     { t: 'BulletList', c: [[{ t: 'RawBlock', c: ['openxml', '<x/>'] }, { t: 'Plain', c: [{ t: 'Link', c: [['', [], []], [image('file:///x')], ['https://a.b', '']] }] }]] },
   ] }
   const text = JSON.stringify(onlyEmbedded(document))
   expect(text).not.toMatch(/passwd|example\.com|file:|openxml|title/)
-  expect(text.match(/"Image"/g)).toHaveLength(1)
+  const addresses = [...text.matchAll(/"(data:[^"]*)"/g)].map((match) => match[1])
+  expect(addresses).toHaveLength(2)
+  for (const address of addresses) expect(address).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/)
   expect(text).toContain('https://a.b')
 })
 
