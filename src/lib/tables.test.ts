@@ -3,6 +3,8 @@ import { EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import { moveCell, nextRow, tableAt, tableSpec, type TableCommand } from './tables'
 
+declare const process: { cpuUsage(since?: { user: number; system: number }): { user: number; system: number } }
+
 /** The cursor is written as ^; a selection comes back between ^ signs. */
 function edit(text: string, change: (state: EditorState) => ReturnType<typeof tableSpec>) {
   const at = text.indexOf('^')
@@ -69,9 +71,10 @@ describe('tables', () => {
 
   it('handles a table of 5,000 rows quickly', () => {
     const text = `| a^ | b |\n| --- | --- |\n${'| some text | 12 |\n'.repeat(5000)}`
-    const started = Date.now()
+    // Processor time, so that other busy programs do not matter.
+    const started = process.cpuUsage()
     expect(command(text, 'sort-up')).toContain('some text')
-    expect(Date.now() - started).toBeLessThan(3000)
+    expect(process.cpuUsage(started).user / 1000).toBeLessThan(3000)
     expect(tableAt(EditorState.create({ doc: 'x' }))).toBeNull()
   })
 })

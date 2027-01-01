@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Export as Word, with real formulas and diagrams as pictures; needs Pandoc
+- Fold headings, lists and code in the editor
 - Tables line up while you type: move with `Tab` and `Enter`, and add, delete, align and sort from the table button
 - Daily notes with `Ctrl+Shift+D`, and templates for new files
 

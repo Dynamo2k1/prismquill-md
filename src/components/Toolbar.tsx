@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Columns2, Command, Download, FileCode2, FileEdit, FileText, ListTree, Maximize2, Moon, PanelLeftClose, PanelLeftOpen, Save, Search, Sun, View } from 'lucide-react'
+import { ChevronRight, Columns2, Command, Download, FileCode2, FileEdit, FileText, FileType2, ListTree, Maximize2, Moon, PanelLeftClose, PanelLeftOpen, Save, Search, Sun, View } from 'lucide-react'
 import { PrismLogo } from './PrismLogo'
 import { chooseWithArrows } from '../lib/focus'
-import type { ViewMode } from '../types'
+import type { ExportFormat, ViewMode } from '../types'
 
 type ToolbarProps = {
   breadcrumb: string[]
@@ -17,7 +17,7 @@ type ToolbarProps = {
   onQuickOpen: () => void
   onCommandPalette: () => void
   onToggleFocus: () => void
-  onExport: (format: 'html' | 'pdf') => void
+  onExport: (format: ExportFormat) => void
   onSave: () => void
   onToggleSidebar: () => void
   onToggleOutline: () => void
@@ -31,7 +31,7 @@ const modes: Array<{ value: ViewMode; label: string; icon: typeof View }> = [
   { value: 'edit', label: 'Edit', icon: FileEdit },
 ]
 
-function ExportMenu({ disabled, busy, onExport }: { disabled: boolean; busy: boolean; onExport: (format: 'html' | 'pdf') => void }) {
+function ExportMenu({ disabled, busy, onExport }: { disabled: boolean; busy: boolean; onExport: (format: ExportFormat) => void }) {
   const [open, setOpen] = useState(false)
   const wrapper = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -48,6 +48,7 @@ function ExportMenu({ disabled, busy, onExport }: { disabled: boolean; busy: boo
       {open && (
         <div className="dropdown" role="menu">
           <button role="menuitem" onClick={() => { setOpen(false); onExport('pdf') }}><FileText size={14} /> Export as PDF…</button>
+          <button role="menuitem" onClick={() => { setOpen(false); onExport('docx') }}><FileType2 size={14} /> Export as Word…</button>
           <button role="menuitem" onClick={() => { setOpen(false); onExport('html') }}><FileCode2 size={14} /> Export as HTML…</button>
         </div>
       )}

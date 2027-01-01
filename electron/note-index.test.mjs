@@ -32,7 +32,8 @@ it('finds linking lines once each, and notices changed files', async () => {
 it('stays fast with very many links on one line', async () => {
   await fs.writeFile(file('a.md'), '[[a]] '.repeat(300_000))
   await fs.writeFile(file('b.md'), `${'[[a]] '.repeat(300_000)}\n[[a]]`)
-  const started = Date.now()
+  // Processor time, so that other busy programs do not matter.
+  const started = process.cpuUsage()
   expect(await index.backlinks([file('a.md'), file('b.md')], file('a.md'))).toHaveLength(1)
-  expect(Date.now() - started).toBeLessThan(8000)
+  expect(process.cpuUsage(started).user / 1000).toBeLessThan(8000)
 })

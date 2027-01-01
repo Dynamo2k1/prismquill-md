@@ -25,9 +25,10 @@ describe('links', () => {
   })
 
   it('stays fast on hostile text', () => {
-    const started = Date.now()
+    // Processor time, so that other busy programs do not matter.
+    const started = process.cpuUsage()
     for (const text of ['['.repeat(200_000), '`'.repeat(100_000), '` `` '.repeat(40_000), '](('.repeat(60_000), '<!--'.repeat(40_000), '<!-- a -->\n'.repeat(20_000), `---\n${'\n'.repeat(100_000)}\n---\n`, `---\n${' '.repeat(60_000)}x\n---\n`, `---\na: b\ntags: ${'"'.repeat(60_000)}x\n---\n`]) { findLinks(text); findTags(text) }
-    expect(Date.now() - started).toBeLessThan(8000)
+    expect(process.cpuUsage(started).user / 1000).toBeLessThan(8000)
   })
 
   it('resolves names like Obsidian', () => {

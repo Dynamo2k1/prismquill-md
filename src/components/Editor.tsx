@@ -3,7 +3,7 @@ import { autocompletion, completionKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
 import { yamlFrontmatter } from '@codemirror/lang-yaml'
-import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { bracketMatching, foldGutter, foldKeymap, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { highlightSelectionMatches, search, openSearchPanel, searchKeymap } from '@codemirror/search'
 import { Annotation, EditorSelection, EditorState, StateEffect, StateField, type Extension } from '@codemirror/state'
@@ -93,6 +93,9 @@ const prismTheme = EditorView.theme({
   '.cm-cursor, .cm-dropCursor': { borderLeft: '2px solid var(--accent)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'var(--selection) !important' },
   '.cm-gutters': { color: 'var(--text-3)', backgroundColor: 'var(--editor-bg)', border: 'none', paddingLeft: '10px' },
+  '.cm-foldGutter .cm-gutterElement': { width: '14px', textAlign: 'center', cursor: 'pointer', color: 'var(--text-3)', opacity: '0', transition: 'opacity .15s' },
+  '.cm-gutters:hover .cm-foldGutter .cm-gutterElement, .cm-foldGutter .cm-gutterElement:has([title="Unfold line"])': { opacity: '1' },
+  '.cm-foldPlaceholder': { margin: '0 4px', padding: '0 6px', border: 'none', borderRadius: '4px', color: 'var(--text-2)', backgroundColor: 'var(--surface-hover)' },
   '.cm-lineNumbers .cm-gutterElement': { minWidth: '36px', padding: '0 4px 0 0', fontSize: '12px' },
   '.cm-activeLine': { backgroundColor: 'var(--active-line)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--text-1)' },
@@ -185,6 +188,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
   function createState(doc: string) {
     const extensions: Extension[] = [
       lineNumbers(),
+      foldGutter({ openText: '⌄', closedText: '›' }),
       highlightActiveLineGutter(),
       highlightActiveLine(),
       history(),
@@ -232,6 +236,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
       keymap.of([
         ...completionKeymap,
         ...tableKeys,
+        ...foldKeymap,
         { key: 'Mod-b', run: (editor) => runFormat(editor, 'bold') },
         { key: 'Mod-i', run: (editor) => runFormat(editor, 'italic') },
         { key: 'Mod-k', run: (editor) => runFormat(editor, 'link') },

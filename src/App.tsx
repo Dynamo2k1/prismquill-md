@@ -28,7 +28,7 @@ import { TABLE_COMMANDS } from './lib/tables'
 import { dailyFolder, dailyTemplate, dayName, fillTemplate, findTemplates } from './lib/templates'
 import { extractHeadings, headingIndexAtLine } from './lib/outline'
 import { findNode, findRootFor, isWithinRoot, libraryFiles, preferredDocument } from './lib/tree'
-import type { CursorPosition, Heading, LibraryRoot, MenuAction, OpenResult, SearchRequest, SearchResult, TreeNode, ViewMode } from './types'
+import type { CursorPosition, ExportFormat, Heading, LibraryRoot, MenuAction, OpenResult, SearchRequest, SearchResult, TreeNode, ViewMode } from './types'
 
 function stored(key: string) {
   try { return localStorage.getItem(key) } catch { return null }
@@ -579,12 +579,12 @@ export default function App() {
 
   /* ───────────── Export ───────────── */
 
-  const exportAs = useCallback(async (format: 'html' | 'pdf') => {
+  const exportAs = useCallback(async (format: ExportFormat) => {
     if (!activeTab || exporting) return
     setExporting(true)
     try {
       const showImages = remoteImages || remoteImagePaths.has(activeTab.path)
-      const html = await renderForExport(activeTab.draft, activeTab.path, showImages)
+      const html = await renderForExport(activeTab.draft, activeTab.path, showImages, format === 'docx')
       const result = await window.prismquill.exportDocument({ path: activeTab.path, html, css: collectCss(), format, remoteImages: showImages })
       if (result) notify('success', `Exported ${result.path.split(/[\\/]/).pop()}`)
     } catch (error) {
@@ -633,6 +633,7 @@ export default function App() {
     'toggle-focus': () => setFocusMode((current) => !current),
     'export-html': () => void exportAs('html'),
     'export-pdf': () => void exportAs('pdf'),
+    'export-docx': () => void exportAs('docx'),
     search: () => { if (library.roots.length > 0) showSearch() },
     shortcuts: () => setShortcutsOpen(true),
     settings: () => setSettingsOpen(true),
@@ -710,6 +711,7 @@ export default function App() {
       { id: 'autosave', group: 'File', label: autosave ? 'Turn autosave off' : 'Turn autosave on', run: toggleAutosave },
       hasDocument && { id: 'export-html', group: 'File', label: 'Export as HTML…', run: run('export-html') },
       hasDocument && { id: 'export-pdf', group: 'File', label: 'Export as PDF…', run: run('export-pdf') },
+      hasDocument && { id: 'export-docx', group: 'File', label: 'Export as Word…', run: run('export-docx') },
       hasDocument && { id: 'rename', group: 'File', label: 'Rename current file…', run: () => activeTab && renameEntry(activeTab.path) },
       hasDocument && { id: 'reveal', group: 'File', label: 'Reveal current file in file manager', run: () => activeTab && void window.prismquill.revealEntry(activeTab.path) },
       { id: 'clear-files', group: 'File', label: 'Remove single files without open tabs from the sidebar', run: () => void closeUnusedFiles() },

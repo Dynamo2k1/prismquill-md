@@ -8,6 +8,7 @@ const { pickEvictableRoot, validateEntryName, withMarkdownExtension, assetFileNa
 const { readText, saveText, writeFileAtomic, createQueue } = require('./document-io.cjs')
 const { createNoteIndex } = require('./note-index.cjs')
 const { createResolver } = require('./links.cjs')
+const { writeWord, PandocMissing } = require('./word-export.cjs')
 const { createHistory } = require('./history.cjs')
 const { createDraftStore } = require('./drafts.cjs')
 const { createSearcher } = require('./search.cjs')
@@ -934,17 +935,47 @@ body { margin: 0; }
 `
 }
 
+const EXPORT_FORMATS = { pdf: { name: 'PDF', extensions: ['pdf'] }, html: { name: 'HTML', extensions: ['html', 'htm'] }, docx: { name: 'Word', extensions: ['docx'] } }
+
+async function exportWord(html, target) {
+  const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'prismquill-export-'))
+  try {
+    const written = path.join(temporary, 'export.docx')
+    const work = path.join(temporary, 'work')
+    await fs.mkdir(work)
+    await writeWord(`<!doctype html><meta charset="utf-8">${await inlineImages(dropRelativeLinks(html))}`, written, { directory: work })
+    await fs.copyFile(written, target)
+    return { path: target }
+  } catch (error) {
+    if (!(error instanceof PandocMissing)) throw error
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'info',
+      message: 'Word export needs Pandoc',
+      detail: 'Pandoc is a free program that writes Word documents. Install it, then export again.',
+      buttons: ['Open pandoc.org', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+    })
+    if (response === 0) await shell.openExternal('https://pandoc.org/installing.html')
+    return null
+  } finally {
+    await fs.rm(temporary, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 async function exportDocument(request) {
   if (!request || typeof request.path !== 'string' || typeof request.html !== 'string') throw new Error('Invalid export request.')
-  const format = request.format === 'pdf' ? 'pdf' : 'html'
+  const format = Object.hasOwn(EXPORT_FORMATS, request.format) ? request.format : 'html'
+  const { name, extensions } = EXPORT_FORMATS[format]
   const canonical = await assertAllowed(request.path)
   const base = path.basename(canonical, path.extname(canonical))
   const result = await dialog.showSaveDialog(mainWindow, {
-    title: format === 'pdf' ? 'Export as PDF' : 'Export as HTML',
+    title: `Export as ${name}`,
     defaultPath: path.join(path.dirname(canonical), `${base}.${format}`),
-    filters: format === 'pdf' ? [{ name: 'PDF', extensions: ['pdf'] }] : [{ name: 'HTML', extensions: ['html', 'htm'] }],
+    filters: [{ name, extensions }],
   })
   if (result.canceled || !result.filePath) return null
+  if (format === 'docx') return exportWord(request.html, result.filePath)
   const page = await buildExportPage(format === 'pdf' ? { ...request, html: dropRelativeLinks(request.html) } : request, canonical)
   if (format === 'html') {
     await fs.writeFile(result.filePath, page, 'utf8')
@@ -1025,6 +1056,7 @@ function installMenu() {
         { type: 'separator' },
         item('Export as HTML…', null, 'export-html'),
         item('Export as PDF…', null, 'export-pdf'),
+        item('Export as Word…', null, 'export-docx'),
         { type: 'separator' },
         item('Close Tab', 'CmdOrCtrl+W', 'close-tab'),
         item('Reopen Closed Tab', 'CmdOrCtrl+Shift+T', 'reopen-tab'),

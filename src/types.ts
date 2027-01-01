@@ -140,6 +140,7 @@ export type MenuAction =
   | 'daily-note'
   | 'export-html'
   | 'export-pdf'
+  | 'export-docx'
   | 'search'
   | 'command-palette'
   | 'shortcuts'
@@ -151,12 +152,14 @@ export type MenuAction =
   | 'save-and-close'
   | 'save-and-reload'
 
+export type ExportFormat = 'html' | 'pdf' | 'docx'
+
 export type ExportRequest = {
   remoteImages: boolean
   path: string
   html: string
   css: string
-  format: 'html' | 'pdf'
+  format: ExportFormat
 }
 
 export type SearchRequest = {

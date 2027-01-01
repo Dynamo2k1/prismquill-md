@@ -12,6 +12,8 @@ Filesystem access is limited to the files and folders the user has opened: each 
 
 The page showing a document has no network access, except for HTTPS images in the documents where the user allowed them, and choosing a spell check language downloads its dictionary from Google, and system permissions such as location, camera and notifications are refused. Only the app's own page can call the file operations.
 
+Word export uses the separately installed program Pandoc. Pandoc reads the cleaned page in its sandbox, and the app then removes everything but text and embedded pictures before the Word file is written, so a document cannot make it open files or addresses.
+
 Up to 60 earlier versions of each edited or changed document are kept for 60 days in the application's data folder, readable by your account only. This can be turned off, and all versions deleted, in Settings.
 
 Unsaved edits are backed up in the application's data folder so they survive a crash, and removed once they are saved or discarded.
