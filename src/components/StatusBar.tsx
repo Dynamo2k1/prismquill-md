@@ -1,4 +1,6 @@
 import { Circle, Zap } from 'lucide-react'
+import { useSettled } from '../hooks/useSettled'
+import { countText } from '../lib/countText'
 import type { CursorPosition, Tab, ViewMode } from '../types'
 
 type Props = {
@@ -19,8 +21,7 @@ const ENCODING_LABEL: Record<string, string> = {
 
 export function StatusBar({ tab, rootName, dirty, mode, cursor, autosave, onToggleAutosave }: Props) {
   const content = tab.draft
-  const lines = content.split('\n').length
-  const words = content.trim() ? content.trim().split(/\s+/).length : 0
+  const { lines, words } = useSettled(content, tab.path, countText).result
   const minutes = Math.max(1, Math.round(words / 230))
   return (
     <footer className="statusbar">

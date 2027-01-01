@@ -42,6 +42,8 @@ export function useTabs(notify: Notify) {
   const closedRef = useRef<string[]>([])
   const recencyRef = useRef<string[]>([])
   const saves = useRef(new Map<string, Promise<boolean>>())
+  /** The text that is being written to each file right now. */
+  const writing = useRef(new Map<string, string>())
   const backedUp = useRef(new Map<string, string>())
   const backupTimer = useRef<number | null>(null)
 
@@ -53,6 +55,9 @@ export function useTabs(notify: Notify) {
     tabsRef.current = next
     setTabsState(next)
   }, [])
+  /** Also true while a save is running that leaves other text in the file than the editor shows, as after an undo. */
+  const isUnsaved = useCallback((tab: Tab) => isDirty(tab) || (writing.current.get(tab.path) ?? tab.draft) !== tab.draft, [])
+  const unsavedPaths = useCallback(() => tabsRef.current.filter(isUnsaved).map((tab) => tab.path), [isUnsaved])
   const setActivePath = useCallback((path: string | null) => {
     activeRef.current = path
     setActiveState(path)
@@ -78,7 +83,7 @@ export function useTabs(notify: Notify) {
         return preview || !existing.preview ? current : current.map((tab) => tab.path === document.path ? { ...tab, preview: false } : tab)
       }
       const tab: Tab = { ...document, draft: document.content, preview }
-      const replaceIndex = preview ? current.findIndex((candidate) => candidate.preview && !isDirty(candidate)) : -1
+      const replaceIndex = preview ? current.findIndex((candidate) => candidate.preview && !isUnsaved(candidate)) : -1
       if (replaceIndex >= 0) return current.map((candidate, index) => index === replaceIndex ? tab : candidate)
       const activeIndex = current.findIndex((candidate) => candidate.path === activeRef.current)
       const next = [...current]
@@ -86,7 +91,7 @@ export function useTabs(notify: Notify) {
       return next
     })
     setActivePath(document.path)
-  }, [setActivePath, setTabs])
+  }, [isUnsaved, setActivePath, setTabs])
 
   const openPath = useCallback(async (path: string, options: { preview?: boolean } = {}) => {
     const preview = options.preview ?? true
@@ -129,12 +134,12 @@ export function useTabs(notify: Notify) {
   /** Closes the matching tabs after a single confirmation for any unsaved ones; returns false when canceled. */
   const closeTabs = useCallback((predicate: (tab: Tab) => boolean) => {
     const closing = tabsRef.current.filter(predicate)
-    const dirty = closing.filter(isDirty)
+    const dirty = closing.filter(isUnsaved)
     if (dirty.length === 1 && !window.confirm(`Discard unsaved changes to ${dirty[0].name}?`)) return false
     if (dirty.length > 1 && !window.confirm(`Discard unsaved changes in ${dirty.length} documents?`)) return false
     removeTabs(new Set(closing.map((tab) => tab.path)))
     return true
-  }, [removeTabs])
+  }, [isUnsaved, removeTabs])
 
   const closeTab = useCallback((path: string | null = activeRef.current) => {
     if (!path) return false
@@ -163,6 +168,7 @@ export function useTabs(notify: Notify) {
     if (quiet && tab.external) return false
     const content = tab.draft
     const request = { path, content, expectedMtimeMs: tab.mtimeMs, recreate: tab.missing, encoding: tab.encoding, eol: tab.eol }
+    writing.current.set(path, content)
     setSavingPath(path)
     try {
       let result = await window.prismquill.saveDocument(request)
@@ -205,6 +211,7 @@ export function useTabs(notify: Notify) {
       notify('error', errorMessage(error, 'Could not save document.'))
       return false
     } finally {
+      writing.current.delete(path)
       setSavingPath((current) => current === path ? null : current)
     }
   }, [forgetDraft, notify, patchTab])
@@ -301,11 +308,11 @@ export function useTabs(notify: Notify) {
   /** Loads files the app itself just changed, without marking the change. */
   const adopt = useCallback(async (paths: string[]) => {
     for (const path of paths) {
-      if (!tabsRef.current.some((tab) => tab.path === path && !isDirty(tab))) continue
+      if (!tabsRef.current.some((tab) => tab.path === path && !isUnsaved(tab))) continue
       const document = await window.prismquill.readDocument(path).catch(() => null)
-      if (document) patchTab(path, (tab) => isDirty(tab) ? {} : { ...document, draft: document.content, external: undefined, changes: undefined })
+      if (document) patchTab(path, (tab) => isUnsaved(tab) ? {} : { ...document, draft: document.content, external: undefined, changes: undefined })
     }
-  }, [patchTab])
+  }, [isUnsaved, patchTab])
 
   /** Closes tabs for files that no longer exist, without asking. */
   const dropPaths = useCallback((predicate: (path: string) => boolean) => {
@@ -315,17 +322,17 @@ export function useTabs(notify: Notify) {
 
   const saveActive = useCallback(async () => {
     const tab = tabsRef.current.find((candidate) => candidate.path === activeRef.current)
-    if (tab && isDirty(tab) && await save(tab.path)) notify('success', `${tab.name} saved`)
-  }, [notify, save])
+    if (tab && isUnsaved(tab) && await save(tab.path)) notify('success', `${tab.name} saved`)
+  }, [isUnsaved, notify, save])
 
   const saveAll = useCallback(async (quiet = false) => {
     // Autosave skips tabs whose file changed on disk; the banner asks the user what to keep.
-    const dirty = tabsRef.current.filter((tab) => isDirty(tab) && !(quiet && tab.external))
+    const dirty = tabsRef.current.filter((tab) => isUnsaved(tab) && !(quiet && tab.external))
     let saved = 0
     for (const tab of dirty) if (await save(tab.path, quiet)) saved += 1
     if (saved > 0 && !quiet) notify('success', `${saved} document${saved === 1 ? '' : 's'} saved`)
-    return !tabsRef.current.some(isDirty)
-  }, [notify, save])
+    return !tabsRef.current.some(isUnsaved)
+  }, [isUnsaved, notify, save])
 
   const restore = useCallback(async (session: SessionState, drafts: Draft[] = []) => {
     const restored: Tab[] = []
@@ -364,7 +371,7 @@ export function useTabs(notify: Notify) {
     if (!ready || backupTimer.current !== null) return
     backupTimer.current = window.setTimeout(() => {
       backupTimer.current = null
-      const dirty = new Map(tabsRef.current.filter(isDirty).map((tab) => [tab.path, tab]))
+      const dirty = new Map(tabsRef.current.filter(isUnsaved).map((tab) => [tab.path, tab]))
       for (const [path, tab] of dirty) {
         if (backedUp.current.get(path) === tab.draft) continue
         backedUp.current.set(path, tab.draft)
@@ -373,7 +380,7 @@ export function useTabs(notify: Notify) {
       }
       for (const path of [...backedUp.current.keys()]) if (!dirty.has(path)) forgetDraft(path)
     }, DRAFT_BACKUP_MS)
-  }, [forgetDraft, ready, tabs])
+  }, [forgetDraft, isUnsaved, ready, tabs])
 
   const sessionKey = JSON.stringify([tabs.map((tab) => [tab.path, tab.preview]), activePath])
   useEffect(() => {
@@ -388,6 +395,8 @@ export function useTabs(notify: Notify) {
     activePath,
     setActivePath,
     savingPath,
+    isUnsaved,
+    unsavedPaths,
     recentPaths: recencyRef.current,
     insertDocument,
     openPath,

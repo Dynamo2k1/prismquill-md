@@ -18,6 +18,8 @@ function looksLikeYaml(lines: string[]) {
 
 /** Splits a leading YAML front matter block off a Markdown document. */
 export function parseFrontMatter(source: string): FrontMatter | null {
+  // Most documents have none, and this runs while typing.
+  if (!source.startsWith('---')) return null
   const newline = source.includes('\r\n') ? '\r\n' : '\n'
   const lines = source.split(/\r?\n/)
   if (lines.length < 2 || !FENCE.test(lines[0])) return null

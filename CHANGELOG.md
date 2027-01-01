@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: after undoing an edit while it was being saved, the next save was ignored and a tab could close without asking
+- Typing in very long documents is faster
 - Export as Word, with real formulas and diagrams as pictures; needs Pandoc
 - Fold headings, lists and code in the editor
 - Tables line up while you type: move with `Tab` and `Enter`, and add, delete, align and sort from the table button

@@ -18,7 +18,8 @@ import { ChangesBar } from './components/ChangesBar'
 import { HistoryDialog } from './components/HistoryDialog'
 import { ChangedBanner, InputDialog, ShortcutSheet, type ShortcutGroup } from './components/Dialogs'
 import { usePreferences } from './hooks/usePreferences'
-import { isDirty, useTabs } from './hooks/useTabs'
+import { useSourceHeadings } from './hooks/useSettled'
+import { useTabs } from './hooks/useTabs'
 import { useLibrary } from './hooks/useLibrary'
 import { errorMessage } from './lib/errors'
 import { collectCss, renderForExport } from './lib/exportDocument'
@@ -26,7 +27,7 @@ import { slugify } from './lib/markdown'
 import { noteName } from './lib/noteCompletion'
 import { TABLE_COMMANDS } from './lib/tables'
 import { dailyFolder, dailyTemplate, dayName, fillTemplate, findTemplates } from './lib/templates'
-import { extractHeadings, headingIndexAtLine } from './lib/outline'
+import { headingIndexAtLine } from './lib/outline'
 import { findNode, findRootFor, isWithinRoot, libraryFiles, preferredDocument } from './lib/tree'
 import type { CursorPosition, ExportFormat, Heading, LibraryRoot, MenuAction, OpenResult, SearchRequest, SearchResult, TreeNode, ViewMode } from './types'
 
@@ -130,7 +131,7 @@ export default function App() {
   const [remoteImages, setRemoteImages] = useState(() => storedBoolean('prismquill.remoteImages', false))
   const [remoteImagePaths, setRemoteImagePaths] = useState<ReadonlySet<string>>(new Set())
 
-  const anyDirty = tabs.tabs.some(isDirty)
+  const anyDirty = tabs.tabs.some(tabs.isUnsaved)
   const activeRoot = activeTab ? findRootFor(library.roots, activeTab.path) : null
   const files = useMemo(() => libraryFiles(library.roots), [library.roots])
   const noteNames = useMemo(() => new Set(files.map((file) => noteName(file.name).toLowerCase())), [files])
@@ -147,7 +148,7 @@ export default function App() {
   }, [readingScale])
 
   useEffect(() => {
-    document.title = activeTab ? `${isDirty(activeTab) ? '● ' : ''}${activeTab.name} — PrismQuill MD` : 'PrismQuill MD'
+    document.title = activeTab ? `${tabs.isUnsaved(activeTab) ? '● ' : ''}${activeTab.name} — PrismQuill MD` : 'PrismQuill MD'
   }, [activeTab])
 
   /** Opens the document an open/recent/CLI request points at: the file itself, or a folder's README. */
@@ -467,7 +468,7 @@ export default function App() {
     } catch (error) { notify('error', errorMessage(error, 'Could not open today’s note.')) }
   }, [activeRoot, library.roots, notify, openPath, setLibrary, startWriting])
 
-  const { renamePath, dropPaths, settle, adopt, save: saveTab, tabs: openTabs } = tabs
+  const { renamePath, dropPaths, settle, adopt, save: saveTab, unsavedPaths } = tabs
   const renameEntry = useCallback((target: string) => {
     const name = target.split(/[\\/]/).pop() ?? ''
     setDialog({
@@ -480,7 +481,7 @@ export default function App() {
         try {
           await settle(target)
           const { links, paths } = await window.prismquill.linksToRename(target, next)
-          const unsaved = paths.filter((path) => openTabs.some((tab) => tab.path === path && isDirty(tab)))
+          const unsaved = unsavedPaths().filter((path) => paths.includes(path))
           const update = links > 0 && window.confirm(`Update ${links} link${links === 1 ? '' : 's'} in ${paths.length} document${paths.length === 1 ? '' : 's'} so ${links === 1 ? 'it keeps' : 'they keep'} working?${unsaved.length > 0 ? ' Your unsaved edits in those documents will be saved first.' : ''}`)
           if (update) for (const path of unsaved) if (!await saveTab(path)) return
           const result = await window.prismquill.renameEntry(target, next, update)
@@ -495,14 +496,14 @@ export default function App() {
         }
       },
     })
-  }, [adopt, notify, openTabs, renamePath, saveTab, setLibrary, settle])
+  }, [adopt, notify, renamePath, saveTab, setLibrary, settle, unsavedPaths])
 
 
   const replaceInFiles = useCallback(async (request: SearchRequest, excluded: string[]) => {
     try {
       const { count, paths } = await window.prismquill.planReplace(request, excluded)
       if (count === 0) { notify('error', 'There is nothing to replace.'); return null }
-      const unsaved = paths.filter((path) => openTabs.some((tab) => tab.path === path && isDirty(tab)))
+      const unsaved = unsavedPaths().filter((path) => paths.includes(path))
       const target = request.replacement ? `with “${request.replacement}”` : 'with nothing'
       if (!window.confirm(`Replace ${count.toLocaleString()} match${count === 1 ? '' : 'es'} in ${paths.length} file${paths.length === 1 ? '' : 's'} ${target}?${unsaved.length > 0 ? ' Your unsaved edits in those files will be saved first.' : ''}`)) return null
       for (const path of unsaved) if (!await saveTab(path)) return null
@@ -510,7 +511,7 @@ export default function App() {
       await adopt(result.updated)
       return result
     } catch (error) { notify('error', errorMessage(error, 'Could not replace.')); return null }
-  }, [adopt, notify, openTabs, saveTab])
+  }, [adopt, notify, saveTab, unsavedPaths])
 
   const undoReplace = useCallback(async () => {
     try {
@@ -522,7 +523,7 @@ export default function App() {
 
   const deleteEntry = useCallback(async (target: string, kind: 'file' | 'directory') => {
     const name = target.split(/[\\/]/).pop() ?? target
-    const unsaved = tabs.tabs.filter((tab) => isDirty(tab) && isWithinPath(target, tab.path)).length
+    const unsaved = unsavedPaths().filter((path) => isWithinPath(target, path)).length
     const warning = unsaved === 0 ? '' : kind === 'file' ? ' Your unsaved edits will be lost.' : ` Unsaved edits in ${unsaved} open document${unsaved === 1 ? '' : 's'} will be lost.`
     const message = `${kind === 'directory' ? `Move the folder “${name}” and everything in it to the trash?` : `Move “${name}” to the trash?`}${warning}`
     if (!window.confirm(message)) return
@@ -596,7 +597,7 @@ export default function App() {
 
   /* ───────────── Outline ───────────── */
 
-  const sourceHeadings = useMemo(() => mode === 'edit' && activeTab ? extractHeadings(activeTab.draft) : [], [mode, activeTab])
+  const sourceHeadings = useSourceHeadings(mode === 'edit' && activeTab ? activeTab.draft : null, activeTab?.path ?? '')
   const headings = mode === 'edit' ? sourceHeadings : previewHeadings
   const activeHeading = mode === 'edit' ? headingIndexAtLine(sourceHeadings, cursor?.line ?? 1) : previewActive
 
@@ -765,7 +766,7 @@ export default function App() {
         <Toolbar
           breadcrumb={breadcrumb}
           hasDocument={Boolean(activeTab)}
-          dirty={Boolean(activeTab && isDirty(activeTab))}
+          dirty={Boolean(activeTab && tabs.isUnsaved(activeTab))}
           saving={Boolean(activeTab && tabs.savingPath === activeTab.path)}
           sidebarOpen={sidebarOpen}
           outlineOpen={outlineOpen}
@@ -867,7 +868,7 @@ export default function App() {
                   <StatusBar
                     tab={activeTab}
                     rootName={activeRoot?.name}
-                    dirty={isDirty(activeTab)}
+                    dirty={tabs.isUnsaved(activeTab)}
                     mode={mode}
                     cursor={cursor}
                     autosave={autosave}
