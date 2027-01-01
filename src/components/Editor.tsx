@@ -12,6 +12,7 @@ import { tags } from '@lezer/highlight'
 import type { CursorPosition } from '../types'
 import type { LineChange } from '../lib/changes'
 import { completeNotes } from '../lib/noteCompletion'
+import { runTable, tableAt, tableKeys, type TableCommand } from '../lib/tables'
 import type { LibraryFile } from '../lib/tree'
 import { linkPaste, runFormat, type FormatCommand } from '../lib/editorCommands'
 
@@ -22,6 +23,9 @@ export type EditorHandle = {
   showLine: (line: number) => void
   scrollToLine: (line: number) => void
   format: (command: FormatCommand) => void
+  /** Whether the cursor is in a table. */
+  inTable: () => boolean
+  table: (command: TableCommand) => void
   focus: () => void
 }
 
@@ -227,6 +231,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
       }),
       keymap.of([
         ...completionKeymap,
+        ...tableKeys,
         { key: 'Mod-b', run: (editor) => runFormat(editor, 'bold') },
         { key: 'Mod-i', run: (editor) => runFormat(editor, 'italic') },
         { key: 'Mod-k', run: (editor) => runFormat(editor, 'link') },
@@ -336,6 +341,12 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
     },
     format(command: FormatCommand) {
       if (view.current) runFormat(view.current, command)
+    },
+    inTable() {
+      return Boolean(view.current && tableAt(view.current.state))
+    },
+    table(command: TableCommand) {
+      if (view.current) runTable(view.current, command)
     },
     focus() {
       view.current?.focus()

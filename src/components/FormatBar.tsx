@@ -1,5 +1,9 @@
 import { Bold, Code, Heading1, Heading2, Heading3, Italic, Link, List, ListChecks, ListOrdered, Minus, Quote, SquareCode, Strikethrough, Table } from 'lucide-react'
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { FormatCommand } from '../lib/editorCommands'
+import { TABLE_COMMANDS, type TableCommand } from '../lib/tables'
+import { ContextMenu } from './ContextMenu'
 
 const GROUPS: Array<Array<{ command: FormatCommand; label: string; shortcut?: string; icon: typeof Bold }>> = [
   [
@@ -22,12 +26,19 @@ const GROUPS: Array<Array<{ command: FormatCommand; label: string; shortcut?: st
   ],
   [
     { command: 'code-block', label: 'Code block', icon: SquareCode },
-    { command: 'table', label: 'Table', icon: Table },
+    { command: 'table', label: 'Table: add one, or change the one with the cursor', icon: Table },
     { command: 'rule', label: 'Horizontal rule', icon: Minus },
   ],
 ]
 
-export function FormatBar({ onFormat }: { onFormat: (command: FormatCommand) => void }) {
+type Props = {
+  onFormat: (command: FormatCommand) => void
+  inTable: () => boolean
+  onTable: (command: TableCommand) => void
+}
+
+export function FormatBar({ onFormat, inTable, onTable }: Props) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   return (
     <div className="format-bar" role="toolbar" aria-label="Formatting">
       {GROUPS.map((group, index) => (
@@ -40,13 +51,21 @@ export function FormatBar({ onFormat }: { onFormat: (command: FormatCommand) => 
               aria-label={label}
               // Keep focus (and the selection) in the editor.
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onFormat(command)}
+              onClick={(event) => {
+                if (command !== 'table' || !inTable()) { onFormat(command); return }
+                const { left, bottom } = event.currentTarget.getBoundingClientRect()
+                setMenu({ x: left, y: bottom + 4 })
+              }}
             >
               <Icon size={15} />
             </button>
           ))}
         </div>
       ))}
+      {menu && createPortal(
+        <ContextMenu {...menu} onClose={() => setMenu(null)} items={TABLE_COMMANDS.map((entry) => entry ? { label: entry[1], danger: entry[0].startsWith('delete'), onSelect: () => onTable(entry[0]) } : { kind: 'separator' })} />,
+        document.body,
+      )}
     </div>
   )
 }

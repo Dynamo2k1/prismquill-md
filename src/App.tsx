@@ -24,6 +24,7 @@ import { errorMessage } from './lib/errors'
 import { collectCss, renderForExport } from './lib/exportDocument'
 import { slugify } from './lib/markdown'
 import { noteName } from './lib/noteCompletion'
+import { TABLE_COMMANDS } from './lib/tables'
 import { dailyFolder, dailyTemplate, dayName, fillTemplate, findTemplates } from './lib/templates'
 import { extractHeadings, headingIndexAtLine } from './lib/outline'
 import { findNode, findRootFor, isWithinRoot, libraryFiles, preferredDocument } from './lib/tree'
@@ -713,6 +714,15 @@ export default function App() {
       hasDocument && { id: 'reveal', group: 'File', label: 'Reveal current file in file manager', run: () => activeTab && void window.prismquill.revealEntry(activeTab.path) },
       { id: 'clear-files', group: 'File', label: 'Remove single files without open tabs from the sidebar', run: () => void closeUnusedFiles() },
       { id: 'refresh', group: 'File', label: 'Refresh library', shortcut: 'F5', run: run('refresh') },
+      ...TABLE_COMMANDS.map((entry) => entry !== null && hasDocument && mode !== 'preview' && {
+        id: `table-${entry[0]}`,
+        group: 'Table',
+        label: `Table: ${entry[1].toLowerCase().replace('a to z', 'A to Z').replace('z to a', 'Z to A')}`,
+        run: () => {
+          if (editorRef.current?.inTable()) editorRef.current.table(entry[0])
+          else notify('error', 'Put the cursor in a table first.')
+        },
+      }),
       hasDocument && { id: 'close-tab', group: 'Tabs', label: 'Close tab', shortcut: 'Ctrl+W', run: run('close-tab') },
       { id: 'reopen-tab', group: 'Tabs', label: 'Reopen closed tab', shortcut: 'Ctrl+Shift+T', run: run('reopen-tab') },
       { id: 'mode-preview', group: 'View', label: 'Preview mode', run: () => setMode('preview') },
@@ -731,7 +741,7 @@ export default function App() {
       { id: 'tour', group: 'Help', label: 'Open the feature tour', run: () => void openTour() },
     ]
     return list.filter((command): command is PaletteCommand => Boolean(command))
-  }, [activeTab, autosave, changePreferences, closeUnusedFiles, dark, focusMode, hasDocument, newEntry, openTour, renameEntry, runAction, setMode, toggleAutosave])
+  }, [activeTab, autosave, changePreferences, closeUnusedFiles, dark, focusMode, hasDocument, mode, newEntry, notify, openTour, renameEntry, runAction, setMode, toggleAutosave])
 
   if (loading) {
     return (
@@ -1006,7 +1016,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       ['Bold / italic', 'Ctrl+B Ctrl+I'], ['Link', 'Ctrl+K'], ['Strikethrough', 'Ctrl+Shift+X'], ['Inline code', 'Ctrl+`'],
       ['Heading 1–6', 'Ctrl+1 Ctrl+6'], ['Numbered / bulleted list', 'Ctrl+Shift+7 Ctrl+Shift+8'], ['Task list', 'Ctrl+Shift+9'],
-      ['Find / replace', 'Ctrl+F'], ['Select next match', 'Ctrl+D'],
+      ['Next / previous table cell', 'Tab Shift+Tab'], ['Find / replace', 'Ctrl+F'], ['Select next match', 'Ctrl+D'],
     ],
   },
   {

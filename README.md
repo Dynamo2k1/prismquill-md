@@ -29,6 +29,7 @@ It combines that preview with a CodeMirror source editor, live split view, a doc
 - **Rename without breaking links**: links in other documents are updated when you rename a file or folder, after asking
 - Collect documents with `#tags` or front matter `tags`; the search panel lists them all
 - **Daily notes** (`Ctrl+Shift+D`) and **templates**: put Markdown files in a `Templates` folder and pick one for a new file. `{{title}}`, `{{date}}`, `{{date:dddd, D MMMM}}`, `{{time}}`, `{{yesterday}}`, `{{tomorrow}}` and `{{cursor}}` are filled in; a template named `Daily` is used for daily notes
+- **Tables** that line themselves up: `Tab` moves to the next cell, `Enter` to the next row, and the table button adds, deletes, aligns and sorts columns and rows
 - **Replace in all files** with a preview of every change, files you can leave out, and one-click undo
 - **Go back in time** with local version history (Command palette → *Version history*); kept only on your computer, and you can turn it off
 - **Keep your unsaved edits** when the file changes underneath you; a banner asks which version to use, and the other one stays in the history

@@ -328,7 +328,7 @@ export function DocumentPane({ tab, mode, dark, livePaths, editorRef, previewRef
     <div className={`document-area ${mode}`}>
       {/* The editor stays mounted in preview mode so per-tab undo history survives mode switches. */}
       <div className="editor-column">
-        {mode !== 'preview' && <FormatBar onFormat={(command) => editorRef.current?.format(command)} />}
+        {mode !== 'preview' && <FormatBar onFormat={(command) => editorRef.current?.format(command)} inTable={() => editorRef.current?.inTable() ?? false} onTable={(command) => editorRef.current?.table(command)} />}
         <Editor
           ref={editorRef}
           path={tab.path}
