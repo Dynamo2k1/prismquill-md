@@ -3,17 +3,20 @@ import { AlertTriangle, Keyboard, RotateCcw, X } from 'lucide-react'
 import { useDialogFocus } from '../lib/focus'
 
 /** A small modal with one text field; Electron has no window.prompt. */
-export function InputDialog({ title, label, initialValue = '', confirmLabel, selectStem = false, onSubmit, onClose }: {
+export function InputDialog({ title, label, initialValue = '', confirmLabel, selectStem = false, choice, onSubmit, onClose }: {
   title: string
   label: string
   initialValue?: string
   confirmLabel: string
   /** Select only the part before the extension, like file managers do when renaming. */
   selectStem?: boolean
-  onSubmit: (value: string) => Promise<void> | void
+  /** A list to pick from below the text field; the first entry is the default. */
+  choice?: { label: string; options: Array<[string, string]> }
+  onSubmit: (value: string, chosen: string) => Promise<void> | void
   onClose: () => void
 }) {
   const [value, setValue] = useState(initialValue)
+  const [chosen, setChosen] = useState(choice?.options[0]?.[0] ?? '')
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const form = useRef<HTMLFormElement>(null)
@@ -32,7 +35,7 @@ export function InputDialog({ title, label, initialValue = '', confirmLabel, sel
     event.preventDefault()
     if (!value.trim() || busy) return
     setBusy(true)
-    try { await onSubmit(value.trim()) } finally { setBusy(false) }
+    try { await onSubmit(value.trim(), chosen) } finally { setBusy(false) }
   }
 
   return (
@@ -44,6 +47,14 @@ export function InputDialog({ title, label, initialValue = '', confirmLabel, sel
           <span>{label}</span>
           <input ref={input} value={value} onChange={(event) => setValue(event.target.value)} spellCheck={false} />
         </label>
+        {choice && (
+          <label>
+            <span>{choice.label}</span>
+            <select value={chosen} onChange={(event) => setChosen(event.target.value)}>
+              {choice.options.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+            </select>
+          </label>
+        )}
         <div className="dialog-actions">
           <button type="button" className="ghost-button" onClick={onClose}>Cancel</button>
           <button type="submit" className="primary-button" disabled={!value.trim() || busy}>{confirmLabel}</button>

@@ -137,6 +137,7 @@ export type MenuAction =
   | 'toggle-edit'
   | 'toggle-focus'
   | 'new-file'
+  | 'daily-note'
   | 'export-html'
   | 'export-pdf'
   | 'search'
@@ -249,7 +250,9 @@ export type PrismQuillApi = {
   applyReplace: (request: SearchRequest, paths: string[]) => Promise<ReplaceResult>
   /** Takes back the last replace in every file that was not changed since. */
   undoReplace: () => Promise<ReplaceResult>
-  createFile: (parentPath: string, name: string) => Promise<EntryResult>
+  createFile: (parentPath: string, name: string, content?: string) => Promise<EntryResult>
+  /** Creates a note in a folder of the library unless it is already there. */
+  openOrCreate: (rootPath: string, folder: string, name: string, content: string) => Promise<EntryResult & { created: boolean }>
   createFolder: (parentPath: string, name: string) => Promise<EntryResult>
   /** Renames a file or folder, and with updateLinks also the links to it in other documents. */
   renameEntry: (targetPath: string, name: string, updateLinks: boolean) => Promise<EntryResult & { updated: string[]; skipped: string[] }>

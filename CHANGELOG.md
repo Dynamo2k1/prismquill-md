@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Daily notes with `Ctrl+Shift+D`, and templates for new files
+
 ## 0.2.0 (2027-01-01)
 
 ### Your words are safe

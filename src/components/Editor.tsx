@@ -16,7 +16,7 @@ import type { LibraryFile } from '../lib/tree'
 import { linkPaste, runFormat, type FormatCommand } from '../lib/editorCommands'
 
 export type EditorHandle = {
-  goToLine: (line: number) => void
+  goToLine: (line: number, column?: number) => void
   /** Scrolls so the given (fractional, 1-based) source line sits at the top, without moving the cursor. */
   /** Like scrollToLine, but also exact where lines have not been measured yet. */
   showLine: (line: number) => void
@@ -308,12 +308,12 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ path, va
   }, [livePaths])
 
   useImperativeHandle(ref, () => ({
-    goToLine(line: number) {
+    goToLine(line: number, column = 0) {
       const editor = view.current
       if (!editor) return
       const target = editor.state.doc.line(Math.min(Math.max(line, 1), editor.state.doc.lines))
       editor.dispatch({
-        selection: EditorSelection.cursor(target.from),
+        selection: EditorSelection.cursor(Math.min(target.from + column, target.to)),
         effects: EditorView.scrollIntoView(target.from, { y: 'start', yMargin: 24 }),
       })
       editor.focus()

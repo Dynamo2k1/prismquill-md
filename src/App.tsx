@@ -24,6 +24,7 @@ import { errorMessage } from './lib/errors'
 import { collectCss, renderForExport } from './lib/exportDocument'
 import { slugify } from './lib/markdown'
 import { noteName } from './lib/noteCompletion'
+import { dailyFolder, dailyTemplate, dayName, fillTemplate, findTemplates } from './lib/templates'
 import { extractHeadings, headingIndexAtLine } from './lib/outline'
 import { findNode, findRootFor, isWithinRoot, libraryFiles, preferredDocument } from './lib/tree'
 import type { CursorPosition, Heading, LibraryRoot, MenuAction, OpenResult, SearchRequest, SearchResult, TreeNode, ViewMode } from './types'
@@ -76,7 +77,8 @@ type DialogState = {
   initialValue?: string
   confirmLabel: string
   selectStem?: boolean
-  submit: (value: string) => Promise<void>
+  choice?: { label: string; options: Array<[string, string]> }
+  submit: (value: string, chosen: string) => Promise<void>
 }
 
 const AUTOSAVE_DELAY_MS = 1000
@@ -112,6 +114,8 @@ export default function App() {
   const [historyFor, setHistoryFor] = useState<{ path: string; before?: string } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
   const [dialog, setDialog] = useState<DialogState | null>(null)
+  /** Where the cursor goes as soon as the editor shows that document. */
+  const [writeAt, setWriteAt] = useState<{ path: string; line: number; column: number } | null>(null)
   const [exporting, setExporting] = useState(false)
   const [loading, setLoading] = useState(true)
   const [cursor, setCursor] = useState<CursorPosition | null>(null)
@@ -406,33 +410,61 @@ export default function App() {
     return library.roots.find((root) => root.kind === 'directory')?.rootPath ?? null
   }, [activeRoot, activeTab, library.roots])
 
+  /** Shows a new note with the cursor where writing starts. */
+  const startWriting = useCallback(async (path: string, line: number, column = 0) => {
+    if (!await openPath(path, { preview: false })) return
+    if (mode === 'preview') setMode('split')
+    setWriteAt({ path, line, column })
+  }, [mode, openPath, setMode])
+  useEffect(() => {
+    // Effects of the editor run before this one, so it already shows the document by then.
+    if (!writeAt || activeTab?.path !== writeAt.path || mode === 'preview') return
+    editorRef.current?.goToLine(writeAt.line, writeAt.column)
+    setWriteAt(null)
+  }, [activeTab?.path, mode, writeAt])
+
   const newEntry = useCallback((kind: 'file' | 'folder', parent: string | null = defaultFolder()) => {
     if (!parent) {
       notify('error', 'Open a folder first — new files are created inside library folders.')
       return
     }
+    const templates = kind === 'file' ? findTemplates(findRootFor(library.roots, parent)) : []
     setDialog({
       title: kind === 'file' ? 'New Markdown file' : 'New folder',
       label: kind === 'file' ? 'File name' : 'Folder name',
       initialValue: kind === 'file' ? 'Untitled.md' : 'New folder',
       selectStem: kind === 'file',
       confirmLabel: 'Create',
-      submit: async (name) => {
+      choice: templates.length > 0 ? { label: 'Start from', options: [['', 'Empty note'], ...templates.map(({ path, label }): [string, string] => [path, label])] } : undefined,
+      submit: async (name, template) => {
         try {
-          const result = kind === 'file' ? await window.prismquill.createFile(parent, name) : await window.prismquill.createFolder(parent, name)
+          const filled = template ? fillTemplate((await window.prismquill.readDocument(template)).content, { title: noteName(name), now: new Date() }) : null
+          const result = kind === 'file' ? await window.prismquill.createFile(parent, name, filled?.content) : await window.prismquill.createFolder(parent, name)
           setLibrary(result.library)
           setDialog(null)
-          if (kind === 'file') {
-            await openPath(result.path, { preview: false })
-            if (mode === 'preview') setMode('split')
-            requestAnimationFrame(() => editorRef.current?.goToLine(3))
-          }
+          if (kind === 'file') await startWriting(result.path, filled?.line ?? 3, filled?.column)
         } catch (error) {
           notify('error', errorMessage(error, 'Could not create it.'))
         }
       },
     })
-  }, [defaultFolder, mode, notify, openPath, setLibrary, setMode])
+  }, [defaultFolder, library.roots, notify, setLibrary, startWriting])
+
+  const openDailyNote = useCallback(async () => {
+    const root = activeRoot?.kind === 'directory' ? activeRoot : library.roots.find((candidate) => candidate.kind === 'directory')
+    if (!root) { notify('error', 'Open a folder first — daily notes are kept inside a library folder.'); return }
+    try {
+      const now = new Date()
+      const title = dayName(now)
+      const template = dailyTemplate(findTemplates(root))
+      const text = template ? (await window.prismquill.readDocument(template.path)).content : '# {{date:dddd, D MMMM YYYY}}\n\n'
+      const { content, line, column } = fillTemplate(text, { title, now })
+      const result = await window.prismquill.openOrCreate(root.rootPath, dailyFolder(root.tree), title, content)
+      setLibrary(result.library)
+      if (result.created) await startWriting(result.path, line, column)
+      else await openPath(result.path, { preview: false })
+    } catch (error) { notify('error', errorMessage(error, 'Could not open today’s note.')) }
+  }, [activeRoot, library.roots, notify, openPath, setLibrary, startWriting])
 
   const { renamePath, dropPaths, settle, adopt, save: saveTab, tabs: openTabs } = tabs
   const renameEntry = useCallback((target: string) => {
@@ -586,6 +618,7 @@ export default function App() {
     'quick-open': () => { if (library.roots.length > 0) setPalette('') },
     'command-palette': () => setPalette('>'),
     'new-file': () => newEntry('file'),
+    'daily-note': () => void openDailyNote(),
     save: () => void tabs.saveActive(),
     'save-all': () => void tabs.saveAll(),
     'close-tab': () => { tabs.closeTab() },
@@ -667,6 +700,7 @@ export default function App() {
       { id: 'go-back', group: 'Go', label: 'Go back', shortcut: 'Alt+Left', run: run('go-back') },
       { id: 'go-forward', group: 'Go', label: 'Go forward', shortcut: 'Alt+Right', run: run('go-forward') },
       { id: 'new-file', group: 'File', label: 'New Markdown file…', shortcut: 'Ctrl+N', run: run('new-file') },
+      { id: 'daily-note', group: 'File', label: 'Open today’s note', shortcut: 'Ctrl+Shift+D', run: run('daily-note') },
       { id: 'new-folder', group: 'File', label: 'New folder…', run: () => newEntry('folder') },
       { id: 'open-file', group: 'File', label: 'Open Markdown file…', shortcut: 'Ctrl+O', run: run('open-file') },
       { id: 'open-folder', group: 'File', label: 'Open folder…', shortcut: 'Ctrl+Shift+O', run: run('open-folder') },
@@ -892,6 +926,7 @@ export default function App() {
           initialValue={dialog.initialValue}
           confirmLabel={dialog.confirmLabel}
           selectStem={dialog.selectStem}
+          choice={dialog.choice}
           onSubmit={dialog.submit}
           onClose={() => setDialog(null)}
         />
@@ -907,6 +942,7 @@ const SHORTCUTS: Array<[string, MenuAction]> = [
   ['ctrl+p', 'quick-open'],
   ['ctrl+shift+p', 'command-palette'],
   ['ctrl+n', 'new-file'],
+  ['ctrl+shift+d', 'daily-note'],
   ['ctrl+s', 'save'],
   ['ctrl+alt+s', 'save-all'],
   ['ctrl+w', 'close-tab'],
@@ -953,7 +989,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: 'Files',
     items: [
       ['Quick open', 'Ctrl+P'], ['Command palette', 'Ctrl+Shift+P'], ['Search in all files', 'Ctrl+Shift+F'],
-      ['New file', 'Ctrl+N'], ['Open file', 'Ctrl+O'], ['Open folder', 'Ctrl+Shift+O'],
+      ['New file', 'Ctrl+N'], ['Today’s note', 'Ctrl+Shift+D'], ['Open file', 'Ctrl+O'], ['Open folder', 'Ctrl+Shift+O'],
       ['Save', 'Ctrl+S'], ['Save all', 'Ctrl+Alt+S'], ['Refresh library', 'F5'],
     ],
   },

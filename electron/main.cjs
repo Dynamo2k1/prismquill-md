@@ -676,18 +676,33 @@ async function directoryFor(targetPath) {
   return directory
 }
 
-async function createEntry(parentPath, name, kind) {
+async function createEntry(parentPath, name, kind, content) {
+  if (content !== undefined && typeof content !== 'string') throw new Error('Invalid text.')
   const directory = await directoryFor(parentPath)
   const valid = validateEntryName(name)
   const target = path.join(directory, kind === 'file' ? withMarkdownExtension(valid) : valid)
   if (fsSync.existsSync(target)) throw new Error(`${path.basename(target)} already exists.`)
   if (kind === 'file') {
     const title = path.basename(target, path.extname(target))
-    await fs.writeFile(target, `# ${title}\n\n`, { encoding: 'utf8', flag: 'wx' })
+    await fs.writeFile(target, content ?? `# ${title}\n\n`, { encoding: 'utf8', flag: 'wx' })
   } else {
     await fs.mkdir(target)
   }
   return { library: await rescanRootFor(target), path: target }
+}
+
+/** Opens a note in a folder directly below a library folder, and creates both when they are missing. */
+async function openOrCreate(rootPath, folder, name, content) {
+  if (typeof content !== 'string') throw new Error('Invalid text.')
+  const wanted = path.join(await directoryFor(rootPath), validateEntryName(folder))
+  await fs.mkdir(wanted, { recursive: true })
+  const target = path.join(await directoryFor(wanted), withMarkdownExtension(validateEntryName(name)))
+  let created = true
+  try { await fs.writeFile(target, content, { encoding: 'utf8', flag: 'wx' }) } catch (error) {
+    if (error.code !== 'EEXIST') throw error
+    created = false
+  }
+  return { library: await rescanRootFor(target), path: target, created }
 }
 
 /** Checks a new name and returns where the entry would go. */
@@ -1003,6 +1018,7 @@ function installMenu() {
         item('Open Folder…', 'CmdOrCtrl+Shift+O', 'open-folder'),
         item('Quick Open…', 'CmdOrCtrl+P', 'quick-open'),
         item('New Markdown File…', 'CmdOrCtrl+N', 'new-file'),
+        item('Today’s Note', 'CmdOrCtrl+Shift+D', 'daily-note'),
         { type: 'separator' },
         item('Save', 'CmdOrCtrl+S', 'save'),
         item('Save All', 'CmdOrCtrl+Alt+S', 'save-all'),
@@ -1265,7 +1281,8 @@ handle('library:search', (_event, request) => searchLibrary(request))
 handle('replace:plan', (_event, request, excluded) => planReplace(request, excluded))
 handle('replace:apply', (_event, request, paths) => applyReplace(request, paths))
 handle('replace:undo', () => undoReplace())
-handle('file:create', (_event, parentPath, name) => createEntry(parentPath, name, 'file'))
+handle('file:create', (_event, parentPath, name, content) => createEntry(parentPath, name, 'file', content))
+handle('file:open-or-create', (_event, rootPath, folder, name, content) => openOrCreate(rootPath, folder, name, content))
 handle('folder:create', (_event, parentPath, name) => createEntry(parentPath, name, 'directory'))
 handle('file:rename', (_event, targetPath, name, updateLinks) => renameEntry(targetPath, name, updateLinks === true))
 handle('file:rename-links', (_event, targetPath, name) => linksToRename(targetPath, name))
