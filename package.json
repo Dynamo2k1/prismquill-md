@@ -1,6 +1,6 @@
 {
   "name": "prismquill-md",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "A local-first Markdown library, reader, and editor.",
   "author": "Rana Uzair Ahmad",

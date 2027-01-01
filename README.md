@@ -166,8 +166,8 @@ If the system does not provide FUSE 2, use the AppImage's extraction mode or the
 The [Release workflow](.github/workflows/release.yml) builds the Windows installer on Windows and the Linux packages on Linux, then attaches all of them to a GitHub Release. Update `version` in `package.json` if needed, then push a matching tag:
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 Follow the build under the repository's **Actions** tab; the release appears under **Releases** when it finishes. Running the workflow manually from the Actions tab builds the installers as downloadable artifacts without publishing a release.
