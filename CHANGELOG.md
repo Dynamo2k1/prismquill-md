@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2027-01-01)
 
 ### Your words are safe
 - Unsaved edits come back after a crash, and closing the window asks what to do with them
